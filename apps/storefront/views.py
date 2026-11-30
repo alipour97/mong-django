@@ -825,9 +825,12 @@ class SearchEngineBreadcrumbsView(PublicView):
 
 class SearchEngineSiteMapsView(PublicView):
     def get(self, request):
-        now = iso(timezone.now())
+        timestamp = timezone.now()
+        now = iso(timestamp)
         rows = catalog.listing_rows()
-        listed = Product.objects.filter(id__in=[r.id for r in rows]).values_list("slug", "last_modified", "created")
+        listed = Product.objects.filter(id__in=[r.id for r in rows]).values_list(
+            "slug", "last_modified", "created", "ai_profile__ai_updated_at",
+        )
         tree = catalog.category_tree()
 
         from . import blog
@@ -836,11 +839,15 @@ class SearchEngineSiteMapsView(PublicView):
         def item(loc, modified):
             return {"urlLocation": loc, "lastModified": iso(modified) or now, "changeFrequency": "daily", "priority": 0.8}
 
+        def product_item(slug, *dates):
+            modified = max((date for date in dates if date is not None and date <= timestamp), default=None)
+            return {**item(slug, modified), "lastModified": iso(modified)}
+
         entity_type = request.query_params.get("entityType")
         data = {
             "blog": {"entityType": "blog", "lastCacheTime": now, "items": blog.sitemap_items(item)},
             "product": {"entityType": "product", "lastCacheTime": now,
-                        "items": [item(slug, lm or cr) for slug, lm, cr in listed if slug]},
+                        "items": [product_item(slug, lm, cr, ai_at) for slug, lm, cr, ai_at in listed if slug]},
             "category": {"entityType": "category", "lastCacheTime": now,
                          "items": [item(c.slug, None) for c in tree.nodes.values()
                                    if c.parent_id and c.slug and not catalog.same_name_parent(c, tree)]},

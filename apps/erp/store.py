@@ -28,6 +28,10 @@ MIN_SHARE = 0.5
 # A taken invoice reaches the shop's quantities a little later than its MapId.
 SETTLES_AFTER = timedelta(minutes=15)
 SYNC_NAME = "erp"
+PUBLIC_PRODUCT_FIELDS = {
+    "title", "category_id", "barcode", "price", "sale_price", "reduction",
+    "product_season_title", "product_style_title", "on_sale", "is_active",
+}
 
 
 class VariantRow(NamedTuple):
@@ -79,16 +83,28 @@ def _merge(model, rows: list[dict]) -> None:
     if not rows:
         return
     fields = [name for name in rows[0] if name not in ("id", "new")]
+    public_positions = (
+        [index for index, name in enumerate(fields) if name in PUBLIC_PRODUCT_FIELDS]
+        if model is Product else []
+    )
     held = {row[0]: row[1:] for row in model.objects.values_list("id", *fields)}
-    added, changed = [], []
+    added, changed, changed_publicly = [], [], []
     for row in rows:
         values = {name: row[name] for name in fields}
-        if row["id"] not in held:
+        before = held.get(row["id"])
+        after = tuple(values.values())
+        if before is None:
             added.append(model(id=row["id"], **values, **row.get("new", {})))
-        elif held[row["id"]] != tuple(values.values()):
+        elif before != after:
             changed.append(model(id=row["id"], **values))
+            if any(before[index] != after[index] for index in public_positions):
+                changed_publicly.append(row["id"])
     model.objects.bulk_create(added, batch_size=BATCH)
     model.objects.bulk_update(changed, fields, batch_size=UPDATE_BATCH)
+    if changed_publicly:
+        published_at = timezone.now()
+        for ids in _chunks(changed_publicly):
+            model.objects.filter(id__in=ids).update(last_modified=published_at)
 
 
 def _take_off_sale(sold: set[int]) -> None:

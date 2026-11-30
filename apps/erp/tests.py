@@ -92,6 +92,21 @@ class StoreTests(TestCase):
         store.apply(store.Read(products=[{"id": 2, "on_sale": True, "title": "ن", "new": {"slug": "n", "slug_key": "n"}}]))
         self.assertEqual(Product.objects.get(pk=2).slug, "n")
 
+    def test_a_sync_dates_price_changes_without_redating_unchanged_pages(self):
+        previous = timezone.now() - timedelta(days=1)
+        product = Product.objects.create(id=1, on_sale=True, price=100, last_modified=previous)
+
+        for price, sold in [(100, 1), (120, 2), (120, 3)]:
+            store.apply(store.Read(products=[{"id": 1, "on_sale": True, "price": price, "sold": sold}]))
+            product.refresh_from_db()
+            if price == 100:
+                self.assertEqual(product.last_modified, previous)
+            elif sold == 2:
+                self.assertGreater(product.last_modified, previous)
+                published = product.last_modified
+            else:
+                self.assertEqual(product.last_modified, published)
+
     def test_what_left_the_software_leaves_the_sale_and_keeps_its_page(self):
         goods(pid=1, vid=11)
         goods(pid=2, vid=22)
@@ -1847,6 +1862,24 @@ class ProductSpecsTests(TestCase):
 
 
 class SearchSnippetTests(TestCase):
+    def test_product_sitemap_uses_known_content_dates(self):
+        cache.clear()
+        category = Category.objects.create(title="شلوار", slug="pants", is_online_active=True)
+        changed = timezone.now().replace(microsecond=0) - timedelta(days=1)
+        product = Product.objects.create(
+            title="شلوار", slug="pants-1", category=category, on_sale=True, sale_price=100,
+            last_modified=changed - timedelta(days=3),
+        )
+        Product.objects.create(
+            title="شلوار دیگر", slug="pants-2", category=category, on_sale=True, sale_price=100,
+        )
+        ProductAIProfile.objects.create(product=product, ai_updated_at=changed)
+
+        response = APIClient().get("/api/v1/SearchEngine/SiteMaps?entityType=product")
+        self.assertEqual(response.status_code, 200)
+        dates = {item["urlLocation"]: item["lastModified"] for item in response.json()["product"]["items"]}
+        self.assertEqual(dates, {"pants-1": changed.isoformat(), "pants-2": None})
+
     def meta(self, kind, slug):
         from django.core.cache import cache
 
