@@ -11,3 +11,6 @@
 15 * * * * cd /app && python manage.py sync_sales >> /app/public/logs/cron.log 2>&1
 # New LEBAZAI images and AI copy: nightly (00:30 UTC = 04:00 Tehran).
 30 0 * * * cd /app && python manage.py sync_lebazai_images >> /app/public/logs/cron.log 2>&1
+
+# Dispatch durable shipment SMS notices after the order transaction commits
+* * * * * cd /app && python manage.py shipment_sms >> /app/public/logs/cron.log 2>&1

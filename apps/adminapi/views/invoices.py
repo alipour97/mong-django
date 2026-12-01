@@ -43,6 +43,7 @@ from apps.payhub import service as payhub
 from apps.erp.connector import Refused
 from apps.samian.models import SamianColor, SamianProduct, SamianSalesRow, SamianSalesTransaction
 from apps.storefront.envelope import jalali
+from apps.storefront import fulfillment
 from apps.storefront.card_transfers import review as review_card_transfer
 from apps.storefront.journey import record_status, status_time
 from apps.storefront.orders import coupon_deduction
@@ -147,15 +148,20 @@ def _filter(qs, q):
 # -----------------------------------------------------------------------------
 # Site orders not yet in Samian
 # -----------------------------------------------------------------------------
-def _site():
+def _site(*, visible_receipts=None, include_linked=False):
     payment_date = (InvoicePayment.objects.filter(invoice_id=OuterRef("pk"))
                     .filter(Q(is_success=True, verified_at__isnull=False)
                             | Q(gateway=CARD_TRANSFER, verified_at__isnull=True, transfer_receipt__isnull=False))
                     .annotate(recorded_at=Coalesce("verified_at", "created"))
                     .order_by("-recorded_at").values("recorded_at")[:1])
-    return (Invoice.objects.filter(is_deleted=False, samian_transaction_id__isnull=True)
+    site_orders = Q(samian_transaction_id__isnull=True)
+    if visible_receipts is not None:
+        site_orders |= fulfillment.ELIGIBLE & ~Q(samian_transaction_id__in=visible_receipts.values("samian_id"))
+    if include_linked:
+        site_orders |= fulfillment.ELIGIBLE
+    return (Invoice.objects.filter(site_orders, is_deleted=False)
             .annotate(invoice_date=Coalesce("paid_at", Subquery(payment_date), "created"))
-            .select_related("customer", "shipping_method__type", "address").prefetch_related("payments"))
+            .select_related("customer", "shipping_method__type", "address").prefetch_related("payments", "lines"))
 
 
 def _paid_by(inv: Invoice):
@@ -209,18 +215,23 @@ SITE_NOTE = ""
 TEST_NOTE = "سفارش تست: پولی جابه‌جا نشده، ولی مثل سفارش واقعی در نرم‌افزار فروش ثبت می‌شود"
 
 
+def _fulfillment_header(inv: Invoice | None) -> dict:
+    return {"fulfillmentOrderId": inv.pk, "fulfillmentStatus": inv.fulfillment_status} if inv and fulfillment.eligible(inv) else {}
+
+
 def _site_header(inv: Invoice) -> dict:
     m, c = inv.shipping_method, inv.customer
     lines = list(inv.lines.all())
     after = inv.amount - inv.reduction_amount
-    snapp, paid = _snapp_payment(inv), _paid_by(inv)
+    snapp, paid = (_snapp_payment(inv) if inv.samian_transaction_id is None else None), _paid_by(inv)
     changed_at = status_time(inv)
     return {
         "id": inv.id, "invoiceNumber": inv.number, "customerId": c.id, "customerName": c.first_name, "customerLastName": c.last_name,
         "qty": float(sum(ln.qty for ln in lines)), "createDate": inv.invoice_date.isoformat(),
         "createDatePersian": jalali(inv.invoice_date, with_time=False), "branchId": None, "branchTitle": None,
         "invoiceState": inv.state, "invoiceType": inv.state,
-        "siteInvoiceId": inv.pk,
+        "siteInvoiceId": inv.pk, "invoiceSource": "site",
+        **_fulfillment_header(inv),
         "statusChangedAt": changed_at.isoformat() if changed_at else None,
         "checkoutStage": inv.checkout_stage,
         "checkoutStageTitle": inv.get_checkout_stage_display() if inv.state == PRE_INVOICE else inv.get_state_display(),
@@ -322,7 +333,8 @@ def _header(t: SamianSalesTransaction, site: dict, commented_rows: dict, invoice
         "createDatePersian": jalali(t.invoice_date, with_time=False),
         "branchId": t.warehouse_id, "branchTitle": t.warehouse or None,
         "invoiceState": state, "invoiceType": state,
-        "siteInvoiceId": invoice.pk if invoice else None,
+        "siteInvoiceId": invoice.pk if invoice else None, "invoiceSource": "receipt",
+        **_fulfillment_header(invoice),
         "statusChangedAt": changed_at.isoformat() if changed_at else None,
         "shippingMethodId": t.shipment_type_id or 0, "shippingMethodName": t.shipment_type,
         "shippingMethodTypeId": t.shipment_type_id or 0, "shippingMethodTypeTitle": t.shipment_type,
@@ -346,7 +358,8 @@ def _headers(txs: list) -> list[dict]:
     for tid in SamianSalesRow.objects.filter(transaction_id__in=[t.pk for t in txs], samian_product_id__in=commented).values_list("transaction_id", flat=True):
         counts[tid] = counts.get(tid, 0) + 1
     linked = {}
-    for invoice in Invoice.objects.filter(samian_transaction_id__in=[t.samian_id for t in txs], is_deleted=False).order_by("id"):
+    for invoice in (Invoice.objects.filter(samian_transaction_id__in=[t.samian_id for t in txs], is_deleted=False)
+                    .select_related("shipping_method__type").order_by("id")):
         linked[invoice.samian_transaction_id] = invoice
     return [_header(t, site, counts, linked.get(t.samian_id)) for t in txs]
 
@@ -385,7 +398,15 @@ def _page(qs, q, site_qs=None) -> dict:
 class ListView(AdminView):
     def get(self, request):
         q = request.query_params
-        return ok({"result": _page(_filter(_invoices(), q), q, _site_filter(_site(), q))})
+        receipts = _filter(_invoices(), q)
+        site = _site_filter(_site(visible_receipts=receipts), q)
+        status = q.get("FulfillmentStatus")
+        if status in (*Invoice.Fulfillment.values, "UNKNOWN"):
+            status = None if status == "UNKNOWN" else status
+            matching = Invoice.objects.filter(fulfillment.ELIGIBLE, fulfillment_status=status)
+            receipts = receipts.filter(samian_id__in=matching.values("samian_transaction_id"))
+            site = site.filter(pk__in=matching.values("pk"))
+        return ok({"result": _page(receipts, q, site)})
 
 
 class CustomerInvoicesView(AdminView):
@@ -476,8 +497,12 @@ def _lines(t: SamianSalesTransaction) -> list[dict]:
 
 class DetailView(AdminView):
     def get(self, request, invoice_id: int):
-        if inv := _site().filter(id=invoice_id).first():
-            return ok({"result": _site_detail(inv)})
+        source = request.query_params.get("source")
+        if source != "receipt":
+            if inv := _site(include_linked=source == "site").filter(id=invoice_id).first():
+                return ok({"result": _site_detail(inv)})
+            if source == "site":
+                return fail("فاکتور یافت نشد.", 404)
         t = _invoices().filter(samian_id=invoice_id).first()
         if not t:
             return fail("فاکتور یافت نشد.", 404)
@@ -571,16 +596,24 @@ class CancelView(AdminView):
 class UpdateView(AdminView):
     """Lowers the quantities of a settled order; a row that goes to zero is removed from what SnappPay is sent."""
 
+    @transaction.atomic
     def post(self, request, invoice_id: int):
+        try:
+            fulfillment.lock_order(invoice_id)
+        except Invoice.DoesNotExist:
+            return fail(NOT_YET, 400)
         inv, payment = _snapp_order(invoice_id)
         if not payment:
             return fail(NOT_YET, 400)
         wanted = {to_int(r.get("id")): r.get("qty") for r in request.data.get("invoiceDetails") or [] if isinstance(r, dict)}
         lines = list(inv.lines.all())
+        allocated = fulfillment.allocations(inv)
         for ln in lines:
             qty = Decimal(str(wanted.get(ln.id) or 0))
             if qty < 0 or qty > ln.qty or qty != qty.to_integral_value():
                 return _refused("تعداد ردیف‌ها فقط می‌تواند کم شود.")
+            if qty < allocated[ln.pk]:
+                return _refused("ابتدا تعداد تخصیص‌یافته در محموله‌های این فاکتور را بررسی کنید.")
             ln.qty = qty
         kept = [ln for ln in lines if ln.qty > 0]
         if not kept:

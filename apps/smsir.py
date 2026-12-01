@@ -43,13 +43,13 @@ def _log_attempt(mobile: str, template_id: int, accepted: bool, result: str, htt
         logger.exception("Could not save SMS log")
 
 
-def send_verify(mobile: str, template_id: int, params: dict[str, str]) -> bool:
-    """Send an approved template (sms.ir verify; no sender line needed). Returns whether sms.ir accepted it."""
+def verify_outcome(mobile: str, template_id: int, params: dict[str, str]) -> str:
+    """Distinguish explicit refusal from responses that cannot establish whether SMS was accepted."""
     mobile = normalize_mobile(mobile)
     if not settings.SMSIR_API_KEY:
         logger.error("sms.ir: SMS_KEY is not set")
         _log_attempt(mobile, template_id, False, "missing_api_key")
-        return False
+        return "missing_api_key"
     payload = {
         "mobile": mobile,
         "templateId": template_id,
@@ -61,15 +61,24 @@ def send_verify(mobile: str, template_id: int, params: dict[str, str]) -> bool:
             headers={"x-api-key": settings.SMSIR_API_KEY, "Accept": "application/json"},
         )
         body = resp.json() if resp.content else {}
+        if not isinstance(body, dict):
+            raise ValueError("Invalid SMS.ir response")
     except (requests.RequestException, ValueError) as exc:
         logger.warning("sms.ir verify failed: %s", exc)
         _log_attempt(mobile, template_id, False, "request_or_response_error")
-        return False
+        return "request_or_response_error"
     ok = resp.ok and body.get("status") == 1
     if not ok:
         logger.warning("sms.ir verify rejected (template %s): HTTP %s %s", template_id, resp.status_code, body.get("message"))
-    _log_attempt(mobile, template_id, ok, "accepted" if ok else "rejected", resp.status_code)
-    return ok
+    result = "accepted" if ok else "rejected"
+    if not ok and (resp.status_code >= 500 or body.get("status") in (None, 1)):
+        result = "request_or_response_error"
+    _log_attempt(mobile, template_id, ok, result, resp.status_code)
+    return result
+
+
+def send_verify(mobile: str, template_id: int, params: dict[str, str]) -> bool:
+    return verify_outcome(mobile, template_id, params) == "accepted"
 
 
 def send_otp(mobile: str, code: str) -> bool:

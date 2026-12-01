@@ -27,3 +27,6 @@
 
 # Payment hub: asks SnappPay about unclear payments and refunds what was never confirmed
 */5 * * * * cd /mnt/sda2/mong_samian && flock -n /tmp/mong_payhub.lock /mnt/sda2/mong_samian/.venv/bin/python manage.py payhub_reconcile >> /mnt/sda2/mong_samian/logs/payhub.log 2>&1
+
+# Dispatch durable shipment SMS notices after the order transaction commits
+* * * * * cd /mnt/sda2/mong_samian && flock -n /tmp/mong_shipment_sms.lock /mnt/sda2/mong_samian/.venv/bin/python manage.py shipment_sms >> /mnt/sda2/mong_samian/logs/shipment_sms.log 2>&1

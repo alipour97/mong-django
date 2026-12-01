@@ -504,3 +504,28 @@ class InvoiceAdmin(admin.ModelAdmin):
         if left:
             self.message_user(request, "فقط از سایت حذف شد. این فاکتورها در داده‌فا مانده‌اند و باید دستی باطل شوند: "
                               + "، ".join(map(str, left)), level="warning")
+
+
+@admin.register(m.ShippingCarrier)
+class ShippingCarrierAdmin(admin.ModelAdmin):
+    list_display = ("code", "name", "tracking_url", "is_active")
+    list_filter = ("is_active",)
+    search_fields = ("code", "name")
+
+
+@admin.register(m.ShipmentEvent)
+class ShipmentEventAdmin(admin.ModelAdmin):
+    list_display = ("order_id", "action", "shipment_id", "actor", "occurred_at")
+    list_filter = ("action",)
+    search_fields = ("order__number",)
+    list_select_related = ("actor",)
+    readonly_fields = [field.name for field in m.ShipmentEvent._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

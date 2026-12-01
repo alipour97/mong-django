@@ -149,7 +149,11 @@ def _mark_paid(inv: Invoice, *, test: bool = False) -> None:
             snapshot_address(inv)
         inv.state, inv.paid_at, inv.is_test = S.SUCCESSFUL, timezone.now(), test
         inv.status_changed_at = inv.paid_at
-        inv.save(update_fields=["state", "paid_at", "status_changed_at", "is_test", "last_modified", "recipient_name", "recipient_mobile", "full_address", "postal_code", "province_name", "city_name"])
+        inv.fulfillment_status = Invoice.Fulfillment.REGISTERED
+        inv.registered_at = inv.paid_at
+        inv.save(update_fields=["state", "paid_at", "status_changed_at", "is_test", "last_modified",
+                                "recipient_name", "recipient_mobile", "full_address", "postal_code", "province_name",
+                                "city_name", "fulfillment_status", "registered_at"])
         number = assign_number(inv)
         for line in inv.lines.all():
             erp_store.take(line.variant_id, line.qty)

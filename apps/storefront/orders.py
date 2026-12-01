@@ -41,7 +41,7 @@ from apps.erp.connector import Held, Refused
 from apps.erp.store import online_stock
 from apps.website.models import CARD_TRANSFER, City, Customer, CustomerAddress, Invoice, InvoiceLine, ProductVariant, Province, ShippingMethod, SiteSetting
 
-from . import catalog
+from . import catalog, fulfillment
 from .account import CustomerView, answer
 from .envelope import MSG_FETCHED, _g2j, envelope, jalali
 from .journey import change_checkout_stage
@@ -353,11 +353,12 @@ def _customer(c) -> dict:
             "created": c.created.isoformat() if c.created else None}
 
 
-def _lines(inv: Invoice) -> list[dict]:
+def _lines(inv: Invoice, bundle=None) -> list[dict]:
     rows = list(inv.lines.all())
-    bundle = catalog.ProductBundle.load({ln.product_id for ln in rows})
+    if bundle is None:
+        bundle = catalog.ProductBundle.load(ln.product_id for ln in rows)
     stock = {}
-    for pid in bundle.products:
+    for pid in {ln.product_id for ln in rows} & bundle.products.keys():
         for v in bundle.visible_variants(pid):
             stock[v.id] = (pid, bundle.variant_stock(pid, v), v)
     out = []
@@ -387,8 +388,8 @@ def _lines(inv: Invoice) -> list[dict]:
     return out
 
 
-def full_invoice(inv: Invoice) -> dict:
-    lines = _lines(inv)
+def full_invoice(inv: Invoice, bundle=None) -> dict:
+    lines = _lines(inv, bundle)
     return {
         "id": inv.id, "created": inv.created.isoformat(), "customerId": inv.customer_id, "amount": inv.amount,
         "reduction": 0, "discount": inv.reduction_amount, "tax": 0, "vat": 0, "invoiceType": inv.state,
@@ -402,9 +403,9 @@ def full_invoice(inv: Invoice) -> dict:
     }
 
 
-def invoice_summary(inv: Invoice) -> dict:
+def invoice_summary(inv: Invoice, bundle=None) -> dict:
     m = inv.shipping_method
-    lines = _lines(inv)
+    lines = _lines(inv, bundle)
     transfer = next((p for p in inv.payments.all() if p.gateway == CARD_TRANSFER), None)
     return {
         "id": inv.id, "customerId": inv.customer_id, "amount": inv.amount, "payableAmount": inv.payable_amount,
@@ -412,6 +413,7 @@ def invoice_summary(inv: Invoice) -> dict:
         "reductionAmount": inv.reduction_amount, "totalReductionAmounts": inv.reduction_amount + inv.deduction_amount,
         "amountAfterReduction": inv.amount - inv.reduction_amount, "hasDiscount": inv.reduction_amount > 0,
         "invoiceNumber": inv.number,
+        "fulfillment": fulfillment.workflow(inv),
         "cardTransferStatus": (
             "pending" if transfer.verified_at is None else "approved" if transfer.is_success else "rejected"
         ) if transfer else None,
@@ -482,13 +484,15 @@ class ClearCartView(CustomerView):
 class CustomerInvoicesView(CustomerView):
     def get(self, request):
         qs = (request.user.invoices.filter(is_deleted=False)
-              .select_related("shipping_method__type", "address", "customer").prefetch_related("payments"))
+              .select_related("shipping_method__type", "address", "customer").prefetch_related("payments", "lines"))
         if (kind := _int(request.query_params.get("invoiceType"))) is not None:
             if kind == S.PRE_INVOICE and request.query_params.get("includeSuspended") == "true":
                 qs = qs.filter(state__in=(S.PRE_INVOICE, S.SUSPENDED))
             else:
                 qs = qs.filter(state=kind)
-        rows = [invoice_summary(inv) for inv in qs.order_by("-id")]
+        invoices = list(qs.order_by("-id"))
+        bundle = catalog.ProductBundle.load(line.product_id for inv in invoices for line in inv.lines.all())
+        rows = [invoice_summary(inv, bundle) for inv in invoices]
         return reply({
             "invoices": rows,
             "successfully": [r for r in rows if r["invoiceState"] == S.SUCCESSFUL],
@@ -499,10 +503,17 @@ class CustomerInvoicesView(CustomerView):
 
 class CustomerInvoiceView(CustomerView):
     def get(self, request, invoice_id: int):
-        inv = request.user.invoices.filter(id=invoice_id, is_deleted=False).first()
+        inv = (request.user.invoices.filter(id=invoice_id, is_deleted=False)
+               .select_related("shipping_method__type", "address", "customer").prefetch_related("lines").first())
         if not inv:
             return reply(None, 404, "فاکتور یافت نشد")
-        return reply(full_invoice(inv))
+        bundle = catalog.ProductBundle.load(line.product_id for line in inv.lines.all())
+        response = reply({
+            **full_invoice(inv, bundle), "invoiceNumber": inv.number,
+            "fulfillment": fulfillment.workflow(inv), "shipments": fulfillment.customer_packages(inv, bundle),
+        })
+        response["Cache-Control"] = "private, no-store"
+        return response
 
 
 class PurchaseTotalView(CustomerView):

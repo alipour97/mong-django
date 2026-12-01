@@ -13,7 +13,7 @@ from apps.website.models import MediaAttachment
 
 from .views import (
     activity, auth, banners, blog, categories, collections, comments, configs, cooperation, coupons, customers, customize, dashboard, gallery,
-    invoices, products, tags, users,
+    fulfillment, invoices, products, tags, users,
 )
 
 urlpatterns = [
@@ -36,6 +36,7 @@ urlpatterns = [
     path("Invoice/Activity/<int:invoice_id>", activity.InvoiceActivityView.as_view()),
     path("Invoice/GuestVisitors", activity.GuestVisitorsView.as_view()),
     path("Invoice/GuestVisitors/<int:visitor_id>/Activity", activity.GuestActivityView.as_view()),
+    path("Invoice/Fulfillment/<int:order_id>", fulfillment.FulfillmentView.as_view()),
     path("Invoice/GetFilteredInvoices", invoices.ListView.as_view()),
     path("Invoice/GetInvoiceStatistics", invoices.StatisticsView.as_view()),
     path("Invoice/InvoiceAmountRange", invoices.AmountRangeView.as_view()),

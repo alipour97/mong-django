@@ -1327,6 +1327,11 @@ class ArticleLike(LegacyMixin):
 # be built: until then samian_transaction_id stays empty.
 # -----------------------------------------------------------------------------
 class Invoice(models.Model):
+    class Fulfillment(models.TextChoices):
+        REGISTERED = "REGISTERED", _("سفارش ثبت شده")
+        PREPARING = "PREPARING", _("در حال آماده‌سازی")
+        SHIPPED = "SHIPPED", _("ارسال شده")
+
     class CheckoutStage(models.TextChoices):
         CART = "cart", _("در جریان")
         CHECKOUT = "checkout", _("ثبت سفارش")
@@ -1342,6 +1347,11 @@ class Invoice(models.Model):
 
     customer = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name="invoices", verbose_name=_("مشتری"))
     state = models.IntegerField(_("وضعیت"), choices=State.choices, default=State.PRE_INVOICE, db_index=True)
+    fulfillment_status = models.CharField(max_length=12, choices=Fulfillment.choices, null=True, blank=True, db_index=True)
+    registered_at = models.DateTimeField(null=True, blank=True)
+    preparing_at = models.DateTimeField(null=True, blank=True)
+    shipped_at = models.DateTimeField(null=True, blank=True)
+    shipment_notification_sent_at = models.DateTimeField(null=True, blank=True)
     checkout_stage = models.CharField(_("مرحله خرید"), max_length=16, choices=CheckoutStage.choices, default=CheckoutStage.CART, db_index=True)
     status_changed_at = models.DateTimeField(null=True, blank=True)
     shipping_method = models.ForeignKey(ShippingMethod, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
@@ -1438,6 +1448,80 @@ class InvoiceLine(models.Model):
         verbose_name = _("ردیف سفارش")
         verbose_name_plural = _("ردیف‌های سفارش")
         ordering = ("id",)
+
+
+class ShippingCarrier(models.Model):
+    code = models.CharField(max_length=24, unique=True)
+    name = models.CharField(max_length=128)
+    tracking_url = models.URLField(max_length=512)
+    tracking_url_template = models.CharField(max_length=512, blank=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ("id",)
+
+    def __str__(self):
+        return self.name
+
+
+class Shipment(models.Model):
+    order = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name="shipments")
+    carrier = models.ForeignKey(ShippingCarrier, on_delete=models.PROTECT)
+    tracking_code = models.CharField(max_length=80)
+    branch = models.ForeignKey(Branch, null=True, blank=True, on_delete=models.SET_NULL)
+    created_by = models.ForeignKey("adminapi.AdminUser", null=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("id",)
+        constraints = [
+            models.UniqueConstraint(fields=["order", "carrier", "tracking_code"], name="website_unique_package_tracking"),
+        ]
+
+
+class ShipmentItem(models.Model):
+    shipment = models.ForeignKey(Shipment, on_delete=models.CASCADE, related_name="items")
+    order_item = models.ForeignKey(InvoiceLine, on_delete=models.RESTRICT)
+    quantity = models.DecimalField(max_digits=12, decimal_places=2)
+
+    class Meta:
+        ordering = ("id",)
+        constraints = [
+            models.UniqueConstraint(fields=["shipment", "order_item"], name="website_unique_package_item"),
+            models.CheckConstraint(condition=models.Q(quantity__gt=0), name="website_positive_package_qty"),
+        ]
+
+
+class ShipmentEvent(models.Model):
+    order = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name="shipment_events")
+    actor = models.ForeignKey("adminapi.AdminUser", null=True, on_delete=models.SET_NULL)
+    action = models.CharField(max_length=32)
+    shipment_id = models.BigIntegerField(null=True)
+    details = models.JSONField(default=dict)
+    occurred_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-id",)
+
+
+class ShipmentNotification(models.Model):
+    class State(models.TextChoices):
+        PENDING = "pending"
+        SENDING = "sending"
+        FAILED = "failed"
+        REVIEW = "review"
+        SENT = "sent"
+        SKIPPED = "skipped"
+
+    order = models.OneToOneField(Invoice, on_delete=models.CASCADE, related_name="shipment_notification")
+    state = models.CharField(max_length=10, choices=State.choices, default=State.PENDING)
+    attempted_at = models.DateTimeField(null=True, blank=True)
+    attempts = models.PositiveIntegerField(default=0)
+    error = models.CharField(max_length=128, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["state", "attempted_at"])]
 
 
 class InvoicePayment(models.Model):
