@@ -1012,14 +1012,14 @@ class Branch(models.Model):
 
 def online_warehouse_ids() -> list[int]:
     """Samian warehouses whose stock is sold online: branches marked sells_online, else the setting."""
-    from django.conf import settings
+    from apps.site_settings import value as site_value
 
     ids = list(
         Branch.objects.filter(sells_online=True, warehouse__isnull=False)
         .values_list("warehouse__samian_id", flat=True)
         .distinct()
     )
-    return ids or list(settings.STOREFRONT_STOCK_WAREHOUSE_IDS)
+    return ids or list(site_value('general', 'STOREFRONT_STOCK_WAREHOUSE_IDS'))
 
 
 # -----------------------------------------------------------------------------

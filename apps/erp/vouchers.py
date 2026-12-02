@@ -9,11 +9,10 @@ A paid order keeps counting until the connector has written it, so nothing is sp
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-
-from django.conf import settings
 from django.db.models import Max, Q, Sum
 from django.utils import timezone
 
+from apps.site_settings import value as site_value
 from apps.smsir import normalize_mobile
 from apps.website.models import Invoice
 
@@ -23,7 +22,7 @@ from .models import ErpCoupon, ErpGiftCard, SiteCoupon, SiteGiftCard
 
 
 def hold() -> timedelta:
-    return timedelta(minutes=settings.VOUCHER_HOLD_MINUTES)
+    return timedelta(minutes=site_value('general', 'VOUCHER_HOLD_MINUTES'))
 
 
 def left(until: datetime) -> str:

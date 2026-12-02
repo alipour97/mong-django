@@ -5,6 +5,8 @@ from django.contrib import admin
 from apps.storefront.searchwise_feed import SearchwiseFeedView
 from django.urls import path, include
 from django.conf import settings
+
+from apps.site_settings import value as site_value
 from django.conf.urls.static import static
 from django.http import JsonResponse
 
@@ -12,7 +14,7 @@ def health_check(request):
     return JsonResponse({
         "status": "healthy",
         "service": "mong_backend",
-        "erp": settings.ERP_CONNECTOR,
+        "erp": site_value('general', 'ERP_CONNECTOR'),
     })
 
 from apps.website.media import cdn_file

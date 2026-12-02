@@ -13,11 +13,12 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 import requests
-from django.conf import settings
+from apps.site_settings import current, seal, unseal
 
-from .models import SnappLog
+from .models import PayRecord, SnappLog
 
 logger = logging.getLogger(__name__)
 
@@ -86,9 +87,25 @@ class Reply:
         return f"http={self.http} {self.raw[:500]}"
 
 
+CONNECTION_FIELDS = ("SNAPPAY_BASE_URL", "SNAPPAY_CLIENT_ID", "SNAPPAY_CLIENT_SECRET",
+                     "SNAPPAY_USERNAME", "SNAPPAY_PASSWORD")
+
+
+def encode_config(config) -> str:
+    return seal(json.dumps({name: getattr(config, name) for name in CONNECTION_FIELDS}))
+
+
+def _config(payment_token: str = ""):
+    if payment_token:
+        stored = (PayRecord.objects.filter(gateway="snapppay", payment_token=payment_token)
+                  .exclude(snapp_config="").values_list("snapp_config", flat=True).first())
+        if stored:
+            return SimpleNamespace(**json.loads(unseal(stored)))
+    return current("snapp", *CONNECTION_FIELDS)
+
+
 def configured() -> bool:
-    return bool(settings.SNAPPAY_BASE_URL and settings.SNAPPAY_CLIENT_ID and settings.SNAPPAY_CLIENT_SECRET
-                and settings.SNAPPAY_USERNAME and settings.SNAPPAY_PASSWORD)
+    return all(vars(_config()).values())
 
 
 def format_mobile(mobile: str | None) -> str | None:
@@ -124,11 +141,11 @@ def _keep(method: str, path: str, sent: dict, started: float, reply: Reply, text
         logger.exception("snapppay %s: could not keep the log", path)
 
 
-def _send(method: str, path: str, headers: dict, timeout: int = TIMEOUT, **kwargs) -> Reply:
+def _send(base_url: str, method: str, path: str, headers: dict, timeout: int = TIMEOUT, **kwargs) -> Reply:
     sent = {**(kwargs.get("params") or {}), **(kwargs.get("data") or {}), **(kwargs.get("json") or {})}
     started = time.monotonic()
     try:
-        resp = requests.request(method, f"{settings.SNAPPAY_BASE_URL}{path}", headers=headers, timeout=timeout, **kwargs)
+        resp = requests.request(method, f"{base_url}{path}", headers=headers, timeout=timeout, **kwargs)
     except requests.RequestException as exc:
         logger.warning("snapppay %s: no answer (%s)", path, type(exc).__name__)
         reply = Reply(no_answer=True)
@@ -143,20 +160,23 @@ def _send(method: str, path: str, headers: dict, timeout: int = TIMEOUT, **kwarg
     return reply
 
 
-def _access_token() -> tuple[str, Reply]:
-    basic = base64.b64encode(f"{settings.SNAPPAY_CLIENT_ID}:{settings.SNAPPAY_CLIENT_SECRET}".encode()).decode()
-    reply = _send("POST", "/api/online/v1/oauth/token", {"Authorization": f"Basic {basic}"},
-                  data={"grant_type": "password", "scope": "online-merchant", "username": settings.SNAPPAY_USERNAME,
-                        "password": settings.SNAPPAY_PASSWORD})
+def _access_token(config) -> tuple[str, Reply]:
+    basic = base64.b64encode(f"{config.SNAPPAY_CLIENT_ID}:{config.SNAPPAY_CLIENT_SECRET}".encode()).decode()
+    reply = _send(config.SNAPPAY_BASE_URL, "POST", "/api/online/v1/oauth/token", {"Authorization": f"Basic {basic}"},
+                  data={"grant_type": "password", "scope": "online-merchant", "username": config.SNAPPAY_USERNAME,
+                        "password": config.SNAPPAY_PASSWORD})
     return str(reply.body.get("access_token") or ""), reply
 
 
-def _call(method: str, path: str, **kwargs) -> Reply:
-    token, failed = _access_token()
+def _call(method: str, path: str, *, config=None, **kwargs) -> Reply:
+    if config is None:
+        payload = kwargs.get("json") or kwargs.get("params") or {}
+        config = _config(payload.get("paymentToken") or "")
+    token, failed = _access_token(config)
     if not token:
         logger.warning("snapppay access token refused: http=%s", failed.http)
         return Reply(http=failed.http, body=failed.body, no_answer=failed.no_answer, raw="")
-    return _send(method, path, {"Authorization": f"Bearer {token}"}, **kwargs)
+    return _send(config.SNAPPAY_BASE_URL, method, path, {"Authorization": f"Bearer {token}"}, **kwargs)
 
 
 def eligible(amount: int) -> Reply:
@@ -164,8 +184,8 @@ def eligible(amount: int) -> Reply:
     return _call("GET", "/api/online/offer/v1/eligible", params={"amount": amount})
 
 
-def payment_token(body: dict) -> Reply:
-    return _call("POST", "/api/online/payment/v1/token", json=body)
+def payment_token(body: dict, *, config=None) -> Reply:
+    return _call("POST", "/api/online/payment/v1/token", json=body, config=config)
 
 
 def verify(token: str) -> Reply:

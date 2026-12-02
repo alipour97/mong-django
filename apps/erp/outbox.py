@@ -21,14 +21,14 @@ def waiting():
     return Invoice.objects.filter(state=Invoice.State.SUCCESSFUL, is_deleted=False, erp_sent_at__isnull=True).order_by("id")
 
 
-def send(invoice: Invoice) -> bool:
+def send(invoice: Invoice) -> bool | None:
     try:
         get_connector().push(invoice)
     except Exception as exc:  # the order stays queued and the panel shows why
         logger.exception("invoice %s not sent", invoice.pk)
         Invoice.objects.filter(pk=invoice.pk).update(erp_error=str(exc)[:2000], last_modified=timezone.now())
         return False
-    return True
+    return True if Invoice.objects.filter(pk=invoice.pk, erp_sent_at__isnull=False).exists() else None
 
 
 def send_soon(invoice_id: int) -> None:
@@ -50,9 +50,10 @@ def run(log: Log) -> dict:
     connector = get_connector()
     sent = failed = 0
     for invoice in waiting():
-        if send(invoice):
+        result = send(invoice)
+        if result is True:
             sent += 1
-        else:
+        elif result is False:
             failed += 1
     before = Invoice.objects.filter(erp_taken_at__isnull=False).count()
     connector.follow(log)

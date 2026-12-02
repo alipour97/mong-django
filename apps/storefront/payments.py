@@ -31,6 +31,7 @@ from django.db.models import Sum
 from django.utils import timezone
 from rest_framework.throttling import AnonRateThrottle
 
+from apps.site_settings import value as site_value
 from apps import smsir
 from apps.erp import outbox, store as erp_store, vouchers
 from apps.erp.connector import Refused
@@ -66,7 +67,7 @@ def zarinpal_merchant() -> str:
     for value in ((g.merchant, g.merchant_key, g.terminal_id) if g else ()):
         if len((value or "").strip()) == zarinpal.UUID_LEN:
             return value.strip()
-    return settings.ZARINPAL_MERCHANT_ID
+    return site_value('bank', 'ZARINPAL_MERCHANT_ID')
 
 
 def _enabled(key: str) -> bool:
@@ -76,7 +77,7 @@ def _enabled(key: str) -> bool:
         return bool(zarinpal_merchant())
     if key == MELLAT:
         return mellat.configured()
-    # SnappPay's OAuth client, user and API address stay in .env.
+    # SnappPay requires an API address and a complete set of OAuth credentials.
     return snapppay.configured()
 
 
@@ -139,8 +140,8 @@ def _payable_invoice(request, invoice_id) -> Invoice | None:
 
 def _test_money(gateway: str) -> bool:
     if gateway == MELLAT:
-        return settings.MELLAT_SANDBOX
-    return settings.ZARINPAL_SANDBOX if gateway == ZARINPAL else settings.SNAPPAY_IS_STAGE
+        return site_value("bank", "MELLAT_SANDBOX")
+    return site_value('bank', 'ZARINPAL_SANDBOX') if gateway == ZARINPAL else site_value('snapp', 'SNAPPAY_IS_STAGE')
 
 
 def _mark_paid(inv: Invoice, *, test: bool = False) -> None:
@@ -186,8 +187,9 @@ def snapp_order(inv: Invoice, lines=None) -> dict:
     The order as SnappPay wants it (API document, "how to calculate totalAmount and amount"):
     cart total = count x item amount + shipping; order amount = cart total - discount - external source.
     """
+    commission_type = site_value("snapp", "SNAPPAY_COMMISSION_TYPE")
     items = [{"amount": ln.price_after_reduction, "category": "پوشاک", "count": int(ln.qty), "id": ln.variant_id,
-              "name": ln.name[:100], "commissionType": settings.SNAPPAY_COMMISSION_TYPE} for ln in (lines or inv.lines.all())]
+              "name": ln.name[:100], "commissionType": commission_type} for ln in (lines or inv.lines.all())]
     goods = sum(i["amount"] * i["count"] for i in items)
     external = inv.deduction_amount if inv.gift_card_number else 0
     discount = inv.deduction_amount - external
@@ -417,7 +419,7 @@ class PaymentVerificationView(PublicView):
         if result["status"] in ("ok", "duplicate"):
             reference = _gateway_reference(record)
             _finish(payment, True, reference, record.card_pan,
-                    test=record.mellat_sandbox if record.gateway == MELLAT else None)
+                    test=record.mellat_sandbox if record.gateway == MELLAT else record.sandbox)
             return HttpResponseRedirect(_confirmation(True, payment.invoice, reference))
         logger.warning("payment %s not confirmed: %s (%s)", payment.pk, result["status"], record.error)
         if record.state != hub.S.RETURNED:  # RETURNED: coming back to this URL confirms again

@@ -17,13 +17,12 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta
-
-from django.conf import settings
 from django.db.models import Count, Exists, OuterRef, Q, Sum
 from django.db.models.functions import Coalesce
 from django.http import QueryDict
 from django.utils import timezone
 
+from apps.site_settings import value as site_value
 from apps.erp import jobs
 from apps.erp.models import SyncRun
 from apps.samian.models import SamianSyncLog
@@ -366,12 +365,13 @@ def _samian_steps() -> list[dict]:
 
 class SyncStatusView(AdminView):
     def get(self, request):
+        connector = site_value("general", "ERP_CONNECTOR")
         incoming = [_job_status(j) for j in jobs.JOBS.values() if j.direction == "in"]
         outgoing = [
             _job_status(j) for j in jobs.JOBS.values()
-            if j.direction == "out" and (j.key != "customers" or settings.ERP_CONNECTOR == "dadehfa")
+            if j.direction == "out" and (j.key != "customers" or connector == "dadehfa")
         ] + [_pending()]
-        if settings.ERP_CONNECTOR == "samian":
+        if connector == "samian":
             incoming += _samian_steps()
         states_in = [i.get("state") or ("ok" if i["operationDone"] else "error") for i in incoming]
         states_out = [i["state"] for i in outgoing]

@@ -2,10 +2,9 @@
 from __future__ import annotations
 
 import logging
-
-from django.conf import settings
 from django.utils import timezone
 
+from apps.site_settings import value as site_value
 from apps.website.models import Customer
 
 from . import dadehfa_write
@@ -38,7 +37,7 @@ def send(customer: Customer) -> bool:
 
 
 def run(log) -> list[str]:
-    if settings.ERP_CONNECTOR != "dadehfa" or not settings.ERP_WRITES_ENABLED:
+    if site_value('general', 'ERP_CONNECTOR') != "dadehfa" or not site_value('general', 'ERP_WRITES_ENABLED'):
         return ["ارسال حساب مشتری به داده‌فا غیرفعال است"]
     sent = failed = 0
     for customer in pending()[:BATCH_SIZE]:

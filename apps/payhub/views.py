@@ -27,6 +27,8 @@ from urllib.parse import urlsplit
 
 import requests
 from django.conf import settings
+
+from apps.site_settings import value as site_value
 from django.core import signing
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from rest_framework.exceptions import PermissionDenied
@@ -155,7 +157,7 @@ class SnappApiView(ServerView):
 
 class HealthView(HubView):
     def get(self, request):
-        return HttpResponse(f"ok sandbox={settings.ZARINPAL_SANDBOX} snapppay={'set' if snapppay.configured() else 'MISSING'}",
+        return HttpResponse(f"ok sandbox={site_value('bank', 'ZARINPAL_SANDBOX')} snapppay={'set' if snapppay.configured() else 'MISSING'}",
                             content_type="text/plain")
 
 
@@ -187,7 +189,7 @@ class GenerateTokenView(ServerView):
                 return fail("درگاه ملت تنظیم نشده یا مبلغ نامعتبر است.")
             merchant = mellat.terminal_id()
         else:
-            merchant = gateway_code if len(gateway_code) == zarinpal.UUID_LEN else settings.ZARINPAL_MERCHANT_ID
+            merchant = gateway_code if len(gateway_code) == zarinpal.UUID_LEN else site_value('bank', 'ZARINPAL_MERCHANT_ID')
             if len(merchant) != zarinpal.UUID_LEN:
                 return fail("مرچنت زرین‌پال تنظیم نشده است.")
 
@@ -272,7 +274,7 @@ class GetPaymentTokenView(ServerView):
     def post(self, request, token: str, transaction_id: str, pay_amount: str):
         empty = {"paymentToken": None, "paymentPageUrl": None}
         record = _record(token)
-        if not snapppay.configured() or not record:
+        if not record or (not record.snapp_config and not snapppay.configured()):
             return JsonResponse(empty, status=400)
         data = _body(request)
         order = {"amount": _rial(_find(data, "amount")), "discountAmount": int(_rial(_find(data, "discountAmount")) or 0),

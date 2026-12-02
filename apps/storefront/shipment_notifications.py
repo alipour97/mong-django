@@ -3,7 +3,6 @@ import logging
 import re
 from datetime import timedelta
 
-from django.conf import settings
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
@@ -30,8 +29,8 @@ def finish(job_id, state, result, *, expected=State.SENDING):
 
 
 def deliver(job_id):
-    template_id = settings.SMSIR_ORDER_SHIPPED_TEMPLATE_ID
-    if not template_id:
+    pattern = smsir.template("ORDER_SHIPPED")
+    if not pattern.enabled:
         return False
     with transaction.atomic():
         claimed = ShipmentNotification.objects.filter(pk=job_id, state=State.PENDING).update(
@@ -48,11 +47,7 @@ def deliver(job_id):
     if not re.fullmatch(r"09[0-9]{9}", mobile):
         return finish(job_id, State.FAILED, "invalid_customer_mobile")
     try:
-        outcome = smsir.verify_outcome(mobile, template_id, {
-            settings.SMSIR_ORDER_SHIPPED_INVOICE_PARAM: order.number,
-            # The approved template holds the fixed domain and /s/ prefix.
-            settings.SMSIR_ORDER_SHIPPED_URL_PARAM: str(order.pk),
-        })
+        outcome = pattern.outcome(mobile, invoice=order.number, order_id=str(order.pk))
     except Exception:
         logger.exception("Could not determine SMS.ir result for shipment notice %s", job_id)
         outcome = "request_or_response_error"

@@ -7,7 +7,7 @@ import logging
 from dataclasses import dataclass
 
 import requests
-from django.conf import settings
+from apps.site_settings import current, value
 
 logger = logging.getLogger(__name__)
 
@@ -61,19 +61,24 @@ class Result:
         return self.code == 101
 
 
-def _base() -> str:
-    return "https://sandbox.zarinpal.com/pg/" if settings.ZARINPAL_SANDBOX else "https://payment.zarinpal.com/pg/"
+def _base(sandbox: bool | None) -> str:
+    if sandbox is None:
+        sandbox = value("bank", "ZARINPAL_SANDBOX")
+    return "https://sandbox.zarinpal.com/pg/" if sandbox else "https://payment.zarinpal.com/pg/"
 
 
-def start_url(authority: str) -> str:
+def start_url(authority: str, *, sandbox: bool | None = None) -> str:
     """The payment page: Zarinpal's own, or ZARINPAL_STARTPAY_BASE_URL when set (never on the sandbox)."""
-    branded = settings.ZARINPAL_STARTPAY_BASE_URL
-    return f"{branded if branded and not settings.ZARINPAL_SANDBOX else _base() + 'StartPay'}/{authority}"
+    config = current("bank", "ZARINPAL_SANDBOX", "ZARINPAL_STARTPAY_BASE_URL")
+    if sandbox is None:
+        sandbox = config.ZARINPAL_SANDBOX
+    branded = config.ZARINPAL_STARTPAY_BASE_URL if not sandbox else ""
+    return f"{branded or _base(sandbox) + 'StartPay'}/{authority}"
 
 
-def _post(path: str, body: dict) -> Result:
+def _post(path: str, body: dict, sandbox: bool | None) -> Result:
     try:
-        resp = requests.post(f"{_base()}{path}", json=body, timeout=TIMEOUT, headers={"Accept": "application/json"})
+        resp = requests.post(f"{_base(sandbox)}{path}", json=body, timeout=TIMEOUT, headers={"Accept": "application/json"})
     except requests.RequestException as exc:
         logger.warning("zarinpal %s: no answer (%s)", path, type(exc).__name__)
         return Result(NO_ANSWER_CODE, "ارتباط با زرین‌پال برقرار نشد.")
@@ -92,14 +97,14 @@ def _post(path: str, body: dict) -> Result:
                   str(data.get("card_pan") or ""), resp.text[:2000])
 
 
-def request(merchant_id: str, amount: int, description: str, callback_url: str, mobile: str, order_id: str) -> Result:
+def request(merchant_id: str, amount: int, description: str, callback_url: str, mobile: str, order_id: str, *, sandbox: bool | None = None) -> Result:
     # auto_verify off: Zarinpal settles only on our verify, so an order that is never recorded is refunded.
     metadata: dict = {"auto_verify": False, "order_id": order_id}
     if len(mobile) == 11 and mobile.startswith("09"):
         metadata["mobile"] = mobile
     return _post("v4/payment/request.json", {"merchant_id": merchant_id, "amount": amount, "currency": "IRR",
-                                             "description": description, "callback_url": callback_url, "metadata": metadata})
+                                             "description": description, "callback_url": callback_url, "metadata": metadata}, sandbox)
 
 
-def verify(merchant_id: str, amount: int, authority: str) -> Result:
-    return _post("v4/payment/verify.json", {"merchant_id": merchant_id, "amount": amount, "authority": authority})
+def verify(merchant_id: str, amount: int, authority: str, *, sandbox: bool | None = None) -> Result:
+    return _post("v4/payment/verify.json", {"merchant_id": merchant_id, "amount": amount, "authority": authority}, sandbox)

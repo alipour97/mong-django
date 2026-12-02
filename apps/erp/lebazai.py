@@ -13,6 +13,8 @@ import requests
 import urllib3
 from django.conf import settings
 
+from apps.site_settings import value as site_value
+
 from apps.website import images
 from apps.website.models import Product
 from apps.website.services.lebazai_sync import sync_single_product_ai_profile
@@ -30,16 +32,16 @@ IMAGE_TIMEOUT = 60
 def lebazai_images() -> dict[str, list[str]]:
     """{barcode: [url]} of approved images."""
     urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-    reply = requests.get(f"{settings.LEBAZAI_API_URL}/get_images/", timeout=LEBAZAI_TIMEOUT, verify=False,
-                         params={"brand": settings.LEBAZAI_IMAGE_BRAND, "format": "dict"},
-                         headers={"X-API-Key": settings.LEBAZAI_API_KEY, "Accept": "application/json"})
+    reply = requests.get(f"{site_value('general', 'LEBAZAI_API_URL')}/get_images/", timeout=LEBAZAI_TIMEOUT, verify=False,
+                         params={"brand": site_value('general', 'LEBAZAI_IMAGE_BRAND'), "format": "dict"},
+                         headers={"X-API-Key": site_value('general', 'LEBAZAI_API_KEY'), "Accept": "application/json"})
     if reply.status_code != 200:
         raise SourceError(f"LEBAZAI: HTTP {reply.status_code} on get_images")
     try:
         data = reply.json()
     except ValueError as exc:
         raise SourceError("LEBAZAI: unreadable reply on get_images") from exc
-    data = data.get(settings.LEBAZAI_IMAGE_BRAND.lower(), data) if isinstance(data, dict) else data
+    data = data.get(site_value('general', 'LEBAZAI_IMAGE_BRAND').lower(), data) if isinstance(data, dict) else data
     if isinstance(data, list):
         return {code: urls for entry in data for code, urls in entry.items()}
     return data
@@ -57,16 +59,16 @@ ORIGINAL_PREFIX = "lo/"
 def lebazai_originals(*, department: str = "", subcodes: list[str] = (), kind: str = "all",
                       per_color: int | None = None) -> list[dict]:
     """The products of /original_images/ (format=grouped) for one department path ("a/b/c") or some subcodes."""
-    params = {"brand": settings.LEBAZAI_IMAGE_BRAND, "format": "grouped", "kind": kind}
+    params = {"brand": site_value('general', 'LEBAZAI_IMAGE_BRAND'), "format": "grouped", "kind": kind}
     if per_color:
         params["limit_per_sku"] = per_color
     if subcodes:
         params["subcode"] = ",".join(subcodes)
     for level, title in enumerate((p.strip() for p in department.split("/") if p.strip()), start=1):
         params[f"department{level}"] = title
-    reply = requests.get(f"{settings.LEBAZAI_API_URL}/original_images/", params=params, timeout=LEBAZAI_TIMEOUT,
+    reply = requests.get(f"{site_value('general', 'LEBAZAI_API_URL')}/original_images/", params=params, timeout=LEBAZAI_TIMEOUT,
                          verify=getattr(settings, "LEBAZAI_VERIFY_TLS", True),
-                         headers={"X-API-Key": settings.LEBAZAI_API_KEY, "Accept": "application/json"})
+                         headers={"X-API-Key": site_value('general', 'LEBAZAI_API_KEY'), "Accept": "application/json"})
     if reply.status_code != 200:
         raise SourceError(f"LEBAZAI: HTTP {reply.status_code} on original_images")
     try:

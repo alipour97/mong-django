@@ -38,6 +38,7 @@ from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.permissions import BasePermission
 from rest_framework.views import APIView
 
+from apps.site_settings import value as site_value
 from apps import smsir
 from apps.website.models import City, Customer, CustomerAddress, CustomerFavoriteProduct, CustomerOtp, Job, Product, Province, StoreActivity
 
@@ -221,7 +222,7 @@ class SignUpView(PublicView):
             if d.get("password"):
                 customer.set_password(str(d["password"]))
             customer.last_modified = timezone.now()
-            if settings.ERP_CONNECTOR == "dadehfa" and not customer.erp_customer_id:
+            if site_value('general', 'ERP_CONNECTOR') == "dadehfa" and not customer.erp_customer_id:
                 customer.erp_customer_pending_at = customer.last_modified
             try:
                 customer.save()

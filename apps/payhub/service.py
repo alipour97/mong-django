@@ -26,6 +26,10 @@ from urllib.parse import quote
 
 import requests
 from django.conf import settings
+from django.db import transaction
+
+from apps.adminapi.models import SiteSettings
+from apps.site_settings import current, value as site_value
 from django.db.models import Q
 from django.utils import timezone
 
@@ -115,7 +119,7 @@ def create(*, gateway: str, amount: int, success: str, failed: str, source: str 
     record = PayRecord.objects.create(
         token=uuid.uuid4().hex, source=source, gateway=gateway, amount=amount, success_callback=success, failed_callback=failed,
         cell_phone=cell_phone, customer_key=customer_key, company_id=company_id, merchant_id=merchant_id,
-        mellat_sandbox=settings.MELLAT_SANDBOX)
+        mellat_sandbox=site_value("bank", "MELLAT_SANDBOX"))
     note(record, "created", amount=amount)
     record.save()
     return record
@@ -132,7 +136,7 @@ def start_zarinpal(record: PayRecord, transaction_id: str, pay_amount: int) -> s
         raise Refused("مبلغ پرداخت با فاکتور مطابقت ندارد.")
     if (record.state == S.REDIRECTED and record.authority and record.transaction_id == transaction_id
             and timezone.now() - record.updated < ZARINPAL_SESSION):
-        return zarinpal.start_url(record.authority)
+        return zarinpal.start_url(record.authority, sandbox=record.sandbox)
     if not _claim(record, (S.CREATED, S.REDIRECTED), S.STARTING):
         raise Refused(LINK_USED, 409)
 
@@ -140,15 +144,17 @@ def start_zarinpal(record: PayRecord, transaction_id: str, pay_amount: int) -> s
     if record.amount > zarinpal.MAX_RIAL:
         _set(record, S.FAILED, zarinpal.ERRORS[-41])
         raise Refused(zarinpal.ERRORS[-41])
+    record.sandbox = site_value("bank", "ZARINPAL_SANDBOX")
     result = zarinpal.request(record.merchant_id, record.amount, f"پرداخت فاکتور شماره {transaction_id} - فروشگاه مانگ",
-                              f"{settings.PAYHUB_PUBLIC_URL}/zarinpal/callback/{record.token}", record.cell_phone, transaction_id)
+                              f"{settings.PAYHUB_PUBLIC_URL}/zarinpal/callback/{record.token}", record.cell_phone, transaction_id,
+                              sandbox=record.sandbox)
     note(record, "request", code=result.code, authority=result.authority, raw=result.raw[:500])
     if not result.ok or not result.authority:
         _set(record, S.FAILED, f"{result.code}: {result.message}")
         raise Refused(result.message if result.code in zarinpal.CUSTOMER_FACING else CONNECTION_FAILED)
     record.authority = result.authority
     _set(record, S.REDIRECTED)
-    return zarinpal.start_url(result.authority)
+    return zarinpal.start_url(result.authority, sandbox=record.sandbox)
 
 
 def zarinpal_return(record: PayRecord, authority: str, status: str) -> str:
@@ -325,21 +331,21 @@ def start_snapp(record: PayRecord, transaction_id: str, pay_amount: int, order: 
         raise Refused(LINK_USED, 409)
 
     record.transaction_id = transaction_id
-    record.gateway_transaction_id = str(settings.SNAPPAY_TRANSACTION_ID_START + record.pk)
     mobile = snapppay.format_mobile(order.get("mobile") or record.cell_phone)
     if not mobile:
         _set(record, S.FAILED, "شماره موبایل معتبر نیست.")
         raise Refused(record.error)
+    config = _reserve_snapp_transaction(record)
     body = {
         "amount": record.amount, "discountAmount": order.get("discountAmount", 0),
         "externalSourceAmount": order.get("externalSourceAmount", 0), "mobile": mobile,
-        "returnURL": f"{settings.PAYHUB_SNAPP_RETURN_URL}/api/SnappPay/CallBack/{record.pk}/{record.token}",
+        "returnURL": f"{config.PAYHUB_SNAPP_RETURN_URL}/api/SnappPay/CallBack/{record.pk}/{record.token}",
         "transactionId": record.gateway_transaction_id, "cartList": order.get("cartList") or [],
     }
-    reply = snapppay.payment_token(body)
+    reply = snapppay.payment_token(body, config=config)
     if reply.code == 1000:  # GENERAL: may be retried, with a pause
         time.sleep(RETRY_DELAY)
-        reply = snapppay.payment_token(body)
+        reply = snapppay.payment_token(body, config=config)
     note(record, "token", tx=record.gateway_transaction_id, reply=reply.brief())
     payment_token, page_url = reply.value("paymentToken"), reply.value("paymentPageUrl")
     if not reply.ok or not payment_token or not page_url:
@@ -354,6 +360,28 @@ def start_snapp(record: PayRecord, transaction_id: str, pay_amount: int, order: 
     _set(record, S.REDIRECTED)
     return {"paymentToken": record.payment_token, "paymentPageUrl": record.payment_page_url,
             "transactionId": record.gateway_transaction_id}
+
+
+def _reserve_snapp_transaction(record: PayRecord):
+    with transaction.atomic():
+        # Serialize reservations with changes to the configurable ID offset.
+        SiteSettings.objects.select_for_update().get_or_create(pk="snapp")
+        config = current("snapp", *snapppay.CONNECTION_FIELDS,
+                         "SNAPPAY_TRANSACTION_ID_START", "PAYHUB_SNAPP_RETURN_URL", "SNAPPAY_IS_STAGE")
+        existing = PayRecord.objects.filter(gateway=SNAPPPAY)
+        number = config.SNAPPAY_TRANSACTION_ID_START + record.pk
+        while number <= 9_999_999_999 and existing.filter(gateway_transaction_id=str(number)).exists():
+            number += 1
+        if not 10_000 <= number <= 9_999_999_999:
+            _set(record, S.FAILED, "شناسه تراکنش اسنپ‌پی خارج از محدوده است.")
+        else:
+            record.gateway_transaction_id = str(number)
+            record.sandbox = config.SNAPPAY_IS_STAGE
+            record.snapp_config = snapppay.encode_config(config)
+            record.save(update_fields=["gateway_transaction_id", "sandbox", "snapp_config", "transaction_id"])
+    if record.state == S.FAILED:
+        raise Refused(CONNECTION_FAILED, 502)
+    return config
 
 
 def _start_snapp_fallback(record: PayRecord, transaction_id: str, order: dict, mobile: str) -> dict | None:
@@ -608,7 +636,7 @@ def confirm(record: PayRecord, transaction_id: str, amount: int) -> dict:
             _set(record, state, CHECKING)
             return answer("failed")
     else:
-        result = zarinpal.verify(record.merchant_id, record.amount, record.authority)
+        result = zarinpal.verify(record.merchant_id, record.amount, record.authority, sandbox=record.sandbox)
         note(record, "verify", code=result.code, ref_id=result.ref_id, raw=result.raw[:500])
         if not result.ok and not result.already_verified:
             # When Zarinpal could not be reached the state stays RETURNED, so a retry can still verify.

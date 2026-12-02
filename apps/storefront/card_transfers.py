@@ -5,7 +5,6 @@ import logging
 import threading
 from io import BytesIO
 
-from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -41,8 +40,9 @@ def _receipt_image(file) -> bytes:
         raise ValueError("تصویر رسید معتبر نیست. یک عکس JPG، PNG یا WebP انتخاب کنید.") from exc
 
 
-def _notify(template_id: int, invoice: Invoice, *, include_admins: bool = False) -> None:
-    if not template_id:
+def _notify(event: str, invoice: Invoice, *, include_admins: bool = False) -> None:
+    pattern = smsir.template(event)
+    if not pattern.enabled:
         return
     mobiles = [invoice.customer.cellphone]
     if include_admins:
@@ -53,10 +53,10 @@ def _notify(template_id: int, invoice: Invoice, *, include_admins: bool = False)
     def send():
         for mobile in recipients:
             try:
-                accepted = smsir.send_verify(mobile, template_id, {settings.SMSIR_CARD_TRANSFER_PARAM: number})
+                accepted = pattern.send(mobile, invoice=number)
                 logger.log(logging.INFO if accepted else logging.WARNING,
                            "card transfer SMS invoice=%s template=%s mobile_ending=%s accepted=%s",
-                           invoice.pk, template_id, mobile[-4:], accepted)
+                           invoice.pk, pattern.template_id, mobile[-4:], accepted)
             except Exception:
                 logger.exception("card transfer SMS failed for invoice %s, mobile ending %s", invoice.pk, mobile[-4:])
 
@@ -103,7 +103,7 @@ class SubmitCardTransferView(CustomerView):
         invoice.status_changed_at = timezone.now()
         invoice.save(update_fields=["state", "status_changed_at", "last_modified"])
         record_status(invoice, "ارسال رسید کارت‌به‌کارت")
-        _notify(settings.SMSIR_CARD_TRANSFER_RECEIVED_TEMPLATE_ID, invoice, include_admins=True)
+        _notify('CARD_TRANSFER_RECEIVED', invoice, include_admins=True)
         return answer(result, message=PENDING_MESSAGE)
 
 
@@ -135,7 +135,7 @@ def review(payment_id: int, approved: bool, reviewer) -> None:
     CardTransferReceipt.objects.filter(payment=payment).update(reviewed_by=reviewer)
     if approved:
         _mark_paid(invoice)
-        _notify(settings.SMSIR_CARD_TRANSFER_APPROVED_TEMPLATE_ID, invoice)
+        _notify('CARD_TRANSFER_APPROVED', invoice)
     else:
         invoice.state = S.CANCELLED
         invoice.status_changed_at = timezone.now()

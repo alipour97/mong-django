@@ -27,6 +27,7 @@ from django.utils.decorators import method_decorator
 from django.views import View
 from django.views.decorators.csrf import csrf_exempt
 
+from apps.site_settings import value as site_value
 from apps.storefront import catalog
 from apps.storefront.snappay_logger import log_snappay_access
 from apps.website.models import Product, ProductAIProfile
@@ -165,7 +166,7 @@ def is_snappay_authorized(request: HttpRequest) -> bool:
     4. Local development / loopback.
     """
     # If explicit IP restriction is not enabled, allow access (recommended for public crawler feeds)
-    restrict_ip = getattr(settings, "SNAPPAY_RESTRICT_IP", False)
+    restrict_ip = site_value("snapp", "SNAPPAY_RESTRICT_IP")
     if not restrict_ip:
         return True
 
@@ -181,13 +182,13 @@ def is_snappay_authorized(request: HttpRequest) -> bool:
         or request.META.get("HTTP_AUTHORIZATION")
         or ""
     )
-    expected_token = getattr(settings, "SNAPPAY_CRAWLER_TOKEN", None)
+    expected_token = site_value("snapp", "SNAPPAY_CRAWLER_TOKEN")
     if expected_token:
         if auth_header == f"Bearer {expected_token}" or auth_header == expected_token:
             return True
 
     # Check Whitelisted IPs (PDF Page 1)
-    allowed_ips = set(getattr(settings, "SNAPPAY_ALLOWED_IPS", [])) | SNAPPAY_DEFAULT_IPS
+    allowed_ips = set(site_value("snapp", "SNAPPAY_ALLOWED_IPS")) | SNAPPAY_DEFAULT_IPS
     if client_ip in allowed_ips:
         return True
 

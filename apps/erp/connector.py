@@ -12,6 +12,8 @@ from functools import lru_cache
 from typing import Callable
 
 from django.conf import settings
+
+from apps.site_settings import value as site_value
 from django.utils.module_loading import import_string
 
 Log = Callable[[str], None]
@@ -71,6 +73,10 @@ class Connector:
         """Marks the invoices the software has taken."""
 
 
-@lru_cache(maxsize=1)
+@lru_cache(maxsize=2)
+def _connector(name: str) -> Connector:
+    return import_string(settings.ERP_CONNECTORS[name])()
+
+
 def get_connector() -> Connector:
-    return import_string(settings.ERP_CONNECTORS[settings.ERP_CONNECTOR])()
+    return _connector(site_value("general", "ERP_CONNECTOR"))

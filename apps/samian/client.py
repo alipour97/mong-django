@@ -397,10 +397,10 @@ class SamianClient:
 
 def brand_filter(field: str = "codingbrand_id") -> list | None:
     """Samian filter matching the brands in settings.SAMIAN_BRAND_IDS (None = all brands)."""
-    from django.conf import settings
+    from apps.site_settings import value as site_value
 
     query: list = []
-    for brand_id in getattr(settings, "SAMIAN_BRAND_IDS", []):
+    for brand_id in site_value("general", "SAMIAN_BRAND_IDS"):
         if query:
             query.append("or")
         query.append([field, "=", brand_id])

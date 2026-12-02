@@ -9,11 +9,10 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import timedelta
 from decimal import Decimal
-
-from django.conf import settings
 from django.db.models import Max, Q, Sum
 from django.utils import timezone
 
+from apps.site_settings import value as site_value
 from apps.samian.models import (
     SamianBarcode,
     SamianColor,
@@ -39,7 +38,7 @@ def round_price(rial) -> int:
 
 def sold_by_product() -> dict[int, float]:
     """Net units sold per SamianProduct pk over the last BEST_SELLER_DAYS (all branches, Lebaza's too)."""
-    since = timezone.localdate() - timedelta(days=settings.BEST_SELLER_DAYS)
+    since = timezone.localdate() - timedelta(days=site_value('general', 'BEST_SELLER_DAYS'))
     sold: dict[int, float] = defaultdict(float)
     for spk, is_return, qty in (
         SamianSalesRow.objects.filter(report_date__gte=since, samian_product__isnull=False)

@@ -193,6 +193,7 @@ if sys.argv[1:2] == ["test"]:  # tests log their expected failures; keep them ou
     LOGGING["root"]["handlers"] = ["null"]
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+TEST_RUNNER = "config.test_runner.SiteTestRunner"
 
 # CORS Configuration
 CORS_ALLOW_ALL_ORIGINS = DEBUG
@@ -255,7 +256,7 @@ CACHES = {
 # Samian ERP Integration Settings
 # -----------------------------------------------------------------------------
 # Development server MUST be 8087 (Port 8086 is strictly reserved for production)
-SAMIAN_BASE_URL = os.getenv("SAMIAN_BASE_URL", "http://78.109.198.8:8087").rstrip("/")
+SAMIAN_BASE_URL = (os.getenv("SAMIAN_BASE_URL") or os.getenv("SAMIAN_API_URL") or "http://78.109.198.8:8087").rstrip("/")
 SAMIAN_API_URL = os.getenv("SAMIAN_API_URL", SAMIAN_BASE_URL).rstrip("/")
 SAMIAN_USERNAME = os.getenv("SAMIAN_USERNAME", "")
 SAMIAN_PASSWORD = os.getenv("SAMIAN_PASSWORD", "")
@@ -360,6 +361,9 @@ SNAPPAY_TRANSACTION_ID_START = int(os.getenv("SNAPPAY_TRANSACTION_ID_START", "50
 SNAPPAY_FEED_REQUIRE_KEY = os.getenv("SNAPPAY_FEED_REQUIRE_KEY", "false").strip().lower() in ("1", "true", "yes", "on")
 SNAPPAY_FEED_API_KEY = os.getenv("SNAPPAY_FEED_API_KEY", "")
 SNAPPAY_MERCHANT_DOMAIN = os.getenv("SNAPPAY_MERCHANT_DOMAIN", "")
+SNAPPAY_RESTRICT_IP = os.getenv("SNAPPAY_RESTRICT_IP", "false").strip().lower() in ("1", "true", "yes", "on")
+SNAPPAY_CRAWLER_TOKEN = os.getenv("SNAPPAY_CRAWLER_TOKEN", "")
+SNAPPAY_ALLOWED_IPS = [ip.strip() for ip in os.getenv("SNAPPAY_ALLOWED_IPS", "").split(",") if ip.strip()]
 
 # The payment hub (apps.payhub): one service for both sites. PAYHUB_PUBLIC_URL is the address both gateways
 # send the customer back to, so its domain must be the one registered with SnappPay and Zarinpal.

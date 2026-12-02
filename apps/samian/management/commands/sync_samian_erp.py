@@ -13,11 +13,10 @@ Usage:
 from __future__ import annotations
 
 import time
-
-from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand
 
+from apps.site_settings import value as site_value
 from apps.samian.services.erp_sync import (
     sync_barcodes,
     sync_inventory,
@@ -117,7 +116,7 @@ class Command(BaseCommand):
                     f"\n  مدت زمان: {time.time() - t0:.1f} ثانیه"
                 ))
 
-            if settings.ERP_CONNECTOR == "samian":
+            if site_value('general', 'ERP_CONNECTOR') == "samian":
                 call_command("sync_erp", stdout=self.stdout)
 
         except Exception as exc:

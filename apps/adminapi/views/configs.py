@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
 
-from django.conf import settings
+from apps.site_settings import value as site_value
 from django.db import transaction
 from django.db.models import F, Sum
 from django.utils import timezone
@@ -230,7 +230,7 @@ class GatewayListView(AdminView):
 class BankInfoView(AdminView):
     def get(self, request):
         return ok({"result": [{"bankId": b.id, "bankName": b.name, "gatewayKey": b.key,
-                               "sandbox": settings.MELLAT_SANDBOX if b.key == "mellat" else None}
+                               "sandbox": site_value("bank", "MELLAT_SANDBOX") if b.key == "mellat" else None}
                               for b in BankInfo.objects.filter(is_deleted=False)]})
 
 

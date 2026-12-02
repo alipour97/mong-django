@@ -10,12 +10,11 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from decimal import Decimal
 from typing import NamedTuple
-
-from django.conf import settings
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
+from apps.site_settings import value as site_value
 from apps.website.models import Brand, Category, Invoice, Product, ProductVariant, VariantStock, online_warehouse_ids
 
 from .connector import SourceError, get_connector
@@ -185,7 +184,7 @@ def online_stock():
     connector = get_connector()
     if connector.name == "dadehfa":
         # Never interpret Samian ids as Dadehfa ids or offer every synced warehouse.
-        return rows.filter(warehouse_id__in=settings.DADEHFA_STOREFRONT_WAREHOUSE_IDS)
+        return rows.filter(warehouse_id__in=site_value('general', 'DADEHFA_STOREFRONT_WAREHOUSE_IDS'))
     return rows if connector.all_warehouses else rows.filter(warehouse_id__in=online_warehouse_ids())
 
 

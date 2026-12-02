@@ -32,6 +32,7 @@ from django.http import HttpResponsePermanentRedirect, HttpResponseRedirect
 from django.utils import timezone
 from rest_framework.response import Response
 
+from apps.site_settings import value as site_value
 from apps.storefront import catalog
 from apps.storefront.views import PublicView, _company_media, _config_value
 from apps.website import images as site_images
@@ -155,20 +156,21 @@ def _setting_or_new() -> SiteSetting:
 class SettingView(AdminView):
     def get(self, request):
         s = _setting()
+        price_source_available = site_value("general", "ERP_CONNECTOR") == "dadehfa"
         result = None if s is None else {
             "showAllCategory": s.show_all_category, "webSiteTitle": s.website_title,
             "minQty": float(s.min_qty), "onlyHasMediaProducts": s.only_has_media_products,
-            "priceSource": s.dadehfa_price_source, "priceSourceAvailable": settings.ERP_CONNECTOR == "dadehfa",
+            "priceSource": s.dadehfa_price_source, "priceSourceAvailable": price_source_available,
         }
         if s is None:
             result = {"webSiteTitle": "", "showAllCategory": False, "minQty": 0, "onlyHasMediaProducts": False,
-                      "priceSource": "list", "priceSourceAvailable": settings.ERP_CONNECTOR == "dadehfa"}
+                      "priceSource": "list", "priceSourceAvailable": price_source_available}
         return Response({"result": result})
 
 
 class PriceSourceView(AdminView):
     def post(self, request):
-        if settings.ERP_CONNECTOR != "dadehfa":
+        if site_value('general', 'ERP_CONNECTOR') != "dadehfa":
             return fail("انتخاب منبع قیمت برای نرم‌افزار فعلی در دسترس نیست", 400)
         source = request.data.get("source")
         if source not in ("list", "main"):

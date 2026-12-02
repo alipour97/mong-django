@@ -32,6 +32,8 @@ class PayRecord(models.Model):
     customer_key = models.CharField(max_length=64, blank=True, default="")
     company_id = models.BigIntegerField(default=0)
     merchant_id = models.CharField(max_length=64, blank=True, default="")
+    sandbox = models.BooleanField(null=True, default=None)  # Zarinpal and SnappPay; null for older payments
+    snapp_config = models.TextField(blank=True, default="", editable=False)
     mellat_gateway = models.ForeignKey("website.BankGateway", null=True, blank=True, on_delete=models.PROTECT)
     mellat_sandbox = models.BooleanField(default=True)  # pin the environment for the entire Mellat payment
     transaction_id = models.CharField(max_length=64, blank=True, default="", db_index=True)  # the caller's invoice id

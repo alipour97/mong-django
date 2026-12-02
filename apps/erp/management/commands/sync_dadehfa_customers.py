@@ -2,13 +2,12 @@
 from __future__ import annotations
 
 import re
-
-from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db.models import Q
 from django.utils import timezone
 from sqlalchemy.exc import SQLAlchemyError
 
+from apps.site_settings import value as site_value
 from apps.erp import customer_sync, jobs
 from apps.erp.models import ErpCoupon, ErpGiftCard
 from apps.legacy.db import fetch_all
@@ -41,7 +40,7 @@ class Command(BaseCommand):
                 raise CommandError(run.error)
             return
 
-        if settings.ERP_CONNECTOR != "dadehfa" or not settings.ERP_WRITES_ENABLED:
+        if site_value('general', 'ERP_CONNECTOR') != "dadehfa" or not site_value('general', 'ERP_WRITES_ENABLED'):
             raise CommandError("ارسال حساب نیازمند ERP_CONNECTOR=dadehfa و ERP_WRITES_ENABLED=true است")
 
         now = timezone.now()

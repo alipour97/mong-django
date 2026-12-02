@@ -16,6 +16,9 @@ from .views import (
     fulfillment, invoices, products, tags, users,
 )
 
+from .views.shipping_carriers import ShippingCarriersView
+from .views.site_settings import SiteSettingsView, SmsTemplatePreviewView
+
 urlpatterns = [
     path("Auth/login", auth.LoginView.as_view()),
     path("Auth/otp", auth.OtpView.as_view()),
@@ -150,6 +153,8 @@ urlpatterns = [
     path("Article/SoftDelete/<int:article_id>", blog.DeleteView.as_view()),
     path("Article/<int:article_id>", blog.DetailView.as_view()),
 
+    path("ShippingCarrier", ShippingCarriersView.as_view(http_method_names=["get", "post", "head", "options"])),
+    path("ShippingCarrier/<int:carrier_id>", ShippingCarriersView.as_view(http_method_names=["patch"])),
     path("ShippingMethod", configs.ShippingCreateView.as_view()),
     path("ShippingMethod/All", configs.ShippingListView.as_view()),
     path("ShippingMethod/Types", configs.ShippingTypesView.as_view()),
@@ -160,6 +165,8 @@ urlpatterns = [
 
     path("Bank/GetGateway", configs.GatewayListView.as_view()),
     path("Bank/GetInfo", configs.BankInfoView.as_view()),
+    path("SiteSettings/sms/templates/<str:event>", SmsTemplatePreviewView.as_view()),
+    path("SiteSettings/<str:section>", SiteSettingsView.as_view()),
     path("Bank/AddBankGateway", configs.GatewayAddView.as_view()),
     path("Bank/UpdateBankGateway", configs.GatewayUpdateView.as_view()),
     path("Bank/Gateways/<int:gateway_id>", configs.GatewayDeleteView.as_view()),

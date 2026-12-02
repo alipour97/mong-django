@@ -22,14 +22,13 @@ import math
 import urllib.parse
 import urllib.request
 from typing import Any
-
-from django.conf import settings
 from django.core.cache import cache
 from django.http import HttpRequest, JsonResponse
 from django.utils.decorators import method_decorator
 from django.views import View
 from django.views.decorators.csrf import csrf_exempt
 
+from apps.site_settings import value as site_value
 from apps.storefront import catalog
 from apps.storefront.snappay_crawler import build_snappay_product, get_all_snappay_products, get_base_url
 from apps.storefront.snappay_logger import log_snappay_access
@@ -44,17 +43,19 @@ MAX_LIMIT = 500
 
 
 def merchant_domain() -> str:
-    return getattr(settings, "SNAPPAY_MERCHANT_DOMAIN", "") or urllib.parse.urlsplit(get_base_url()).hostname or ""
+    return site_value("snapp", "SNAPPAY_MERCHANT_DOMAIN") or urllib.parse.urlsplit(get_base_url()).hostname or ""
 
 
 def _remote_check(api_key: str) -> bool | None:
     """SearchWise's own check. True/False, or None when their server can't be reached."""
-    key = "searchwise:key:" + hmac.new(b"searchwise", api_key.encode(), "sha256").hexdigest()
+    domain = merchant_domain()
+    identity = f"{domain}:{api_key}"
+    key = "searchwise:key:" + hmac.new(b"searchwise", identity.encode(), "sha256").hexdigest()
     known = cache.get(key)
     if known is not None:
         return known
     body = urllib.parse.urlencode({
-        "merchant_domain": merchant_domain(), "api_key": api_key, "plugin_version": PLUGIN_VERSION,
+        "merchant_domain": domain, "api_key": api_key, "plugin_version": PLUGIN_VERSION,
     }).encode()
     try:
         with urllib.request.urlopen(urllib.request.Request(VALIDATE_URL, data=body, method="POST"), timeout=5) as r:
@@ -68,10 +69,10 @@ def _remote_check(api_key: str) -> bool | None:
 
 def check_key(request: HttpRequest) -> JsonResponse | None:
     """None when the caller may read the feed, else the plugin's own error answer."""
-    if not getattr(settings, "SNAPPAY_FEED_REQUIRE_KEY", False):
+    if not site_value("snapp", "SNAPPAY_FEED_REQUIRE_KEY"):
         return None  # open feed: the same public product data the shop shows
     api_key = (request.headers.get("x-api-key") or request.headers.get("x_api_key") or "").strip()
-    expected = getattr(settings, "SNAPPAY_FEED_API_KEY", "")
+    expected = site_value("snapp", "SNAPPAY_FEED_API_KEY")
     if expected:
         ok = bool(api_key) and hmac.compare_digest(api_key, expected)
     elif not api_key:

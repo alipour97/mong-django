@@ -22,12 +22,11 @@ Runs nightly after the catalog sync.
 from __future__ import annotations
 
 from collections import defaultdict
-
-from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
 
+from apps.site_settings import value as site_value
 from apps.samian.models import SamianDepartment, SamianProduct
 from apps.storefront.catalog import clear_caches, listing_rows, norm
 from apps.website import slugs
@@ -134,7 +133,8 @@ class Command(BaseCommand):
 
     # ------------------------------------------------------------------ products
     def _products(self, category_by_dept: dict[int, Category]) -> None:
-        mong_brand = settings.STOREFRONT_BRAND_IDS[0] if settings.STOREFRONT_BRAND_IDS else None
+        brand_ids = site_value("general", "STOREFRONT_BRAND_IDS")
+        mong_brand = brand_ids[0] if brand_ids else None
         links = dict(ProductSamianLink.objects.values_list("samian_product_id", "product_id"))
         dept_samian_id = dict(SamianDepartment.objects.values_list("pk", "samian_id"))
         sps = list(SamianProduct.objects.all())

@@ -80,40 +80,47 @@ def get_samian_settings(
     except Exception:
         pass
 
+    managed = None
+    if django_settings is not None and django_settings.configured and not all(
+        (base_url, username, password, timeout)
+    ):
+        from apps.site_settings import current
+
+        managed = current("general", "SAMIAN_BASE_URL", "SAMIAN_USERNAME", "SAMIAN_PASSWORD", "SAMIAN_TIMEOUT")
+
     resolved_base_url = (
         base_url
-        or getattr(django_settings, "SAMIAN_BASE_URL", None)
-        or getattr(django_settings, "SAMIAN_API_URL", None)
+        or (managed.SAMIAN_BASE_URL if managed else None)
+        or (django_settings.SAMIAN_API_URL if managed else None)
         or os.getenv("SAMIAN_BASE_URL")
         or os.getenv("SAMIAN_API_URL")
         or DEFAULT_SAMIAN_BASE_URL
     )
 
-    resolved_username = (
-        username
-        or getattr(django_settings, "SAMIAN_USERNAME", None)
-        or os.getenv("SAMIAN_USERNAME")
-        or ""
-    )
+    resolved_username = username or (managed.SAMIAN_USERNAME if managed else os.getenv("SAMIAN_USERNAME", ""))
 
-    resolved_password = (
-        password
-        or getattr(django_settings, "SAMIAN_PASSWORD", None)
-        or os.getenv("SAMIAN_PASSWORD")
-        or ""
-    )
+    resolved_password = password or (managed.SAMIAN_PASSWORD if managed else os.getenv("SAMIAN_PASSWORD", ""))
 
     resolved_timeout = (
         timeout
-        or getattr(django_settings, "SAMIAN_TIMEOUT", None)
+        or (managed.SAMIAN_TIMEOUT if managed else None)
         or int(os.getenv("SAMIAN_TIMEOUT", str(DEFAULT_SAMIAN_TIMEOUT)))
     )
 
     allow_prod = (
         allow_production
-        or getattr(django_settings, "SAMIAN_ALLOW_PRODUCTION", False)
+        or (django_settings is not None and django_settings.configured
+            and getattr(django_settings, "SAMIAN_ALLOW_PRODUCTION", False))
         or os.getenv("SAMIAN_ALLOW_PRODUCTION", "False").lower() in ("true", "1")
     )
+
+    if managed and not token_scope and (resolved_base_url, resolved_username, resolved_password) != (
+        django_settings.SAMIAN_BASE_URL, django_settings.SAMIAN_USERNAME, django_settings.SAMIAN_PASSWORD,
+    ):
+        from django.utils.crypto import salted_hmac
+
+        identity = repr((resolved_base_url, resolved_username, resolved_password))
+        token_scope = salted_hmac("samian-account", identity, algorithm="sha256").hexdigest()
 
     return SamianSettings(
         base_url=resolved_base_url,

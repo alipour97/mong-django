@@ -1,7 +1,7 @@
 """
 Management command: sync product master list from Samian ERP to SamianProduct.
 
-Only products of settings.SAMIAN_BRAND_IDS are fetched (keyset paging on
+Only products of the configured Samian brands are fetched (keyset paging on
 productmain_id). Products of other brands left from earlier syncs are removed.
 """
 from __future__ import annotations
@@ -10,7 +10,7 @@ import logging
 import time
 from django.core.management.base import BaseCommand
 from django.utils import timezone
-from django.conf import settings
+from apps.site_settings import value as site_value
 
 from apps.samian import get_samian_client
 from apps.samian.client import brand_filter
@@ -168,7 +168,7 @@ class Command(BaseCommand):
                 upserted_count += len(batch)
 
             pruned = 0
-            if settings.SAMIAN_BRAND_IDS and max_records is None:
+            if site_value('general', 'SAMIAN_BRAND_IDS') and max_records is None:
                 stale = list(set(SamianProduct.objects.values_list("samian_id", flat=True)) - seen_ids)
                 for i in range(0, len(stale), 500):
                     pruned += SamianProduct.objects.filter(samian_id__in=stale[i:i + 500]).delete()[1].get("samian.SamianProduct", 0)

@@ -17,6 +17,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from apps.site_settings import value as site_value
 from apps.website.models import Product, ProductAIProfile, ProductTag, Tag
 from apps.website.services.ai_slugs import apply_ai_slug
 
@@ -29,8 +30,8 @@ DEFAULT_APL_KEY = "mong_website_app"
 
 def get_lebazai_config() -> dict:
     return {
-        "api_url": getattr(settings, "LEBAZAI_API_URL", DEFAULT_API_URL).rstrip("/"),
-        "api_key": getattr(settings, "LEBAZAI_API_KEY", ""),
+        "api_url": site_value("general", "LEBAZAI_API_URL").rstrip("/"),
+        "api_key": site_value("general", "LEBAZAI_API_KEY"),
         "brand": getattr(settings, "LEBAZAI_BRAND", DEFAULT_BRAND),
         "apl_key": getattr(settings, "LEBAZAI_APL_KEY", DEFAULT_APL_KEY),
     }

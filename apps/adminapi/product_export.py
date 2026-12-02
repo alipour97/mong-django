@@ -5,7 +5,7 @@ from decimal import Decimal
 from io import BytesIO
 import json
 
-from django.conf import settings
+from apps.site_settings import value as site_value
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
@@ -82,7 +82,7 @@ def product_workbook():
     minimum = float(setting.min_qty) if setting else 0
     hidden = set(HiddenImage.objects.values_list("key", flat=True))
     # Include inactive/out-of-stock products too. Deleted products are excluded.
-    ids = list(Product.objects.filter(is_deleted=False, brand_id__in=settings.STOREFRONT_BRAND_IDS).order_by("id").values_list("id", flat=True))
+    ids = list(Product.objects.filter(is_deleted=False, brand_id__in=site_value('general', 'STOREFRONT_BRAND_IDS')).order_by("id").values_list("id", flat=True))
     for start in range(0, len(ids), 1000):
         batch = ids[start:start + 1000]
         products = Product.objects.filter(id__in=batch).select_related("category", "brand").order_by("id")

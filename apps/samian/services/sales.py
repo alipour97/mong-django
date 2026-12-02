@@ -5,7 +5,7 @@ Samian is shared with Lebaza, and Mong products are sold in Lebaza branches
 too; those sales count. So every sale row is scanned (keyset on
 postransactionitems_id, so each run only reads rows added since the last one)
 and a row is kept when its product is a Mong product, i.e. one synced into
-SamianProduct (brands مانگ and توليد, settings.SAMIAN_BRAND_IDS). The invoice
+SamianProduct (brands مانگ and توليد, the configured Samian brand IDs). The invoice
 headers of kept rows are then read by id.
 
     retail/postransactionitems  -> SamianSalesRow          (Mong items only)

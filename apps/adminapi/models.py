@@ -147,3 +147,8 @@ class SmsLog(models.Model):
 
     def __str__(self):
         return f"{self.mobile} - {self.created}"
+
+
+class SiteSettings(models.Model):
+    section = models.CharField(max_length=24, primary_key=True)
+    values = models.JSONField(default=dict)

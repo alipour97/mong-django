@@ -30,6 +30,7 @@ from django.utils import timezone
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import URL, Engine
 
+from apps.site_settings import value as site_value
 from apps.website.models import CARD_TRANSFER, Customer, Invoice
 
 from .models import ErpWriteLog, SiteCoupon
@@ -262,7 +263,7 @@ def _customer_id(db, customer: Customer, at) -> int:
 
 
 def push_customer(customer: Customer) -> int:
-    if not settings.ERP_WRITES_ENABLED:
+    if not site_value('general', 'ERP_WRITES_ENABLED'):
         raise NotAllowed("ERP_WRITES_ENABLED is off")
     db = _Logged(customer_id=customer.pk)
     try:
@@ -345,7 +346,7 @@ def _take_stock(db, rows: Plan) -> None:
 
 def push(invoice: Invoice) -> None:
     """Writes one paid invoice, test orders too. Does nothing until ERP_WRITES_ENABLED; safe to call again."""
-    if not settings.ERP_WRITES_ENABLED or invoice.erp_sent_at:
+    if not site_value('general', 'ERP_WRITES_ENABLED') or invoice.erp_sent_at:
         return
     at = timezone.localtime()
     mark = f"site:{invoice.pk}"
@@ -358,7 +359,7 @@ def push(invoice: Invoice) -> None:
             if not invoice_id:
                 card_transfer_bank_id = 0
                 if invoice.payments.filter(is_success=True, gateway=CARD_TRANSFER).exists():
-                    configured = settings.DADEHFA_CARD_TRANSFER_BANK_ID
+                    configured = site_value('general', 'DADEHFA_CARD_TRANSFER_BANK_ID')
                     if configured:
                         card_transfer_bank_id = db.execute(
                             text("SELECT Id FROM BankInfos WHERE Id = :id"), {"id": configured},

@@ -12,11 +12,10 @@ warehouses in STOREFRONT_STOCK_WAREHOUSE_IDS are marked sells_online.
 from __future__ import annotations
 
 import json
-
-from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
+from apps.site_settings import value as site_value
 from apps.samian.models import SamianWarehouse
 from apps.storefront.catalog import norm
 from apps.website.models import Branch, PrimaryConfig
@@ -53,7 +52,7 @@ class Command(BaseCommand):
             wh for wh in SamianWarehouse.objects.filter(is_active=True)
             if not any(w in wh.title for w in ("ضايعات", "دپو"))
         ]
-        online = set(settings.STOREFRONT_STOCK_WAREHOUSE_IDS)
+        online = set(site_value('general', 'STOREFRONT_STOCK_WAREHOUSE_IDS'))
         with transaction.atomic():
             Branch.objects.all().delete()
             for order, dep in enumerate(departments, start=1):

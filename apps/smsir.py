@@ -1,16 +1,12 @@
-"""
-SMS through sms.ir (the panel used the same account through Mong.Sms).
-
-Messages go through approved verify templates: sign-in codes
-(SMSIR_OTP_TEMPLATE_ID / SMSIR_OTP_PARAM) and the admins' paid-invoice notice
-(SMSIR_INVOICE_TEMPLATE_ID / SMSIR_INVOICE_PARAM). The API key is SMS_KEY in .env.
-"""
+"""Send approved SMS.ir patterns and retrieve their metadata."""
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 
 import requests
-from django.conf import settings
+
+from apps.site_settings import SMS_EVENTS, current, value
 
 logger = logging.getLogger(__name__)
 
@@ -44,21 +40,22 @@ def _log_attempt(mobile: str, template_id: int, accepted: bool, result: str, htt
 
 
 def verify_outcome(mobile: str, template_id: int, params: dict[str, str]) -> str:
-    """Distinguish explicit refusal from responses that cannot establish whether SMS was accepted."""
+    """Distinguish explicit refusal from responses that cannot establish acceptance."""
     mobile = normalize_mobile(mobile)
-    if not settings.SMSIR_API_KEY:
-        logger.error("sms.ir: SMS_KEY is not set")
-        _log_attempt(mobile, template_id, False, "missing_api_key")
-        return "missing_api_key"
     payload = {
         "mobile": mobile,
         "templateId": template_id,
-        "parameters": [{"name": name, "value": str(value)} for name, value in params.items()],
+        "parameters": [{"name": name, "value": str(item)} for name, item in params.items()],
     }
+    api_key = value("sms", "SMSIR_API_KEY")
+    if not api_key:
+        logger.error("sms.ir API key is not configured")
+        _log_attempt(mobile, template_id, False, "missing_api_key")
+        return "missing_api_key"
     try:
         resp = requests.post(
             BASE_URL + "send/verify", json=payload, timeout=15,
-            headers={"x-api-key": settings.SMSIR_API_KEY, "Accept": "application/json"},
+            headers={"x-api-key": api_key, "Accept": "application/json"},
         )
         body = resp.json() if resp.content else {}
         if not isinstance(body, dict):
@@ -77,15 +74,57 @@ def verify_outcome(mobile: str, template_id: int, params: dict[str, str]) -> str
     return result
 
 
+def provider_template(template_id: int, api_key: str) -> str:
+    response = requests.get(
+        f"{BASE_URL}templates/{template_id}",
+        headers={"x-api-key": api_key, "Accept": "application/json"},
+        timeout=8,
+        allow_redirects=False,
+    )
+    response.raise_for_status()
+    body = response.json()
+    data = body.get("data") if isinstance(body, dict) and body.get("status") == 1 else None
+    text = data.get("templateText") if isinstance(data, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("SMS.ir did not return template text")
+    return text
+
+
 def send_verify(mobile: str, template_id: int, params: dict[str, str]) -> bool:
     return verify_outcome(mobile, template_id, params) == "accepted"
 
 
+@dataclass(frozen=True)
+class Template:
+    template_id: int
+    parameters: dict[str, str]
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.template_id)
+
+    def outcome(self, mobile: str, **values: str) -> str:
+        return verify_outcome(mobile, self.template_id, self._params(values)) if self.template_id else "disabled"
+
+    def send(self, mobile: str, **values: str) -> bool:
+        return bool(self.template_id and send_verify(mobile, self.template_id, self._params(values)))
+
+    def _params(self, values: dict) -> dict:
+        return {provider_name: values[name] for name, provider_name in self.parameters.items()}
+
+
+def template(event: str) -> Template:
+    prefix = f"SMSIR_{event}_"
+    id_key = prefix + "TEMPLATE_ID"
+    names = {name: prefix + name.upper() + "_PARAMETER" for name, _, _ in SMS_EVENTS[event][1]}
+    config = current("sms", id_key, *names.values())
+    return Template(getattr(config, id_key),
+                    {name: getattr(config, key) for name, key in names.items()})
+
+
 def send_otp(mobile: str, code: str) -> bool:
-    """Send a sign-in code."""
-    return send_verify(mobile, settings.SMSIR_OTP_TEMPLATE_ID, {settings.SMSIR_OTP_PARAM: code})
+    return template("OTP").send(mobile, code=code)
 
 
 def send_invoice(mobile: str, number: str) -> bool:
-    """Tell an admin a new invoice was paid (template SMSIR_INVOICE_TEMPLATE_ID)."""
-    return send_verify(mobile, settings.SMSIR_INVOICE_TEMPLATE_ID, {settings.SMSIR_INVOICE_PARAM: number})
+    return template("INVOICE").send(mobile, invoice=number)

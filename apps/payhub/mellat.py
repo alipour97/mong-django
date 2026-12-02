@@ -15,6 +15,8 @@ import requests
 from django.conf import settings
 from django.utils import timezone
 
+from apps.site_settings import current
+
 logger = logging.getLogger(__name__)
 
 SOAP = "http://schemas.xmlsoap.org/soap/envelope/"
@@ -77,12 +79,13 @@ def config(gateway=None) -> dict:
     if gateway is None:
         gateway = BankGateway.objects.filter(bank__key="mellat", is_deleted=False, removed_at__isnull=True).order_by("-id").first()
     panel = gateway is not None and gateway.mellat_sandbox is not None
+    defaults = current("bank", "MELLAT_TERMINAL_ID", "MELLAT_USERNAME", "MELLAT_PASSWORD", "MELLAT_SANDBOX")
     return {
         "gateway": gateway,
-        "terminal": (gateway.terminal_id if gateway else "") or settings.MELLAT_TERMINAL_ID,
-        "username": gateway.mellat_username if panel else settings.MELLAT_USERNAME,
-        "password": gateway.mellat_password if panel else settings.MELLAT_PASSWORD,
-        "sandbox": gateway.mellat_sandbox if panel else settings.MELLAT_SANDBOX,
+        "terminal": (gateway.terminal_id if gateway else "") or defaults.MELLAT_TERMINAL_ID,
+        "username": gateway.mellat_username if panel else defaults.MELLAT_USERNAME,
+        "password": gateway.mellat_password if panel else defaults.MELLAT_PASSWORD,
+        "sandbox": gateway.mellat_sandbox if panel else defaults.MELLAT_SANDBOX,
         "source": "panel" if panel else "environment",
     }
 
