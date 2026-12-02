@@ -87,10 +87,19 @@ server {
     # ۳. روتینگ استاتیک جنگو (پنل ادمین جنگو)
     location /static-backend/ {
         alias ${PROJECT_DIR}/static/;
+        error_page 404 = @django_static;
         sendfile on;
         tcp_nopush on;
         expires 30d;
         add_header Cache-Control "public, max-age=2592000, immutable";
+    }
+
+    location @django_static {
+        proxy_pass http://django_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
     }
 
     # ۴. روتینگ پنل ادمین جنگو

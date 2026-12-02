@@ -1,7 +1,6 @@
 """
 The media the old CDN served, from this service's own disk, under the same paths:
-https://cdn.mong.ir/9/a.webp -> /cdn/9/a.webp. A file that is not here yet (one added
-in the old panel after the pack was built) goes to the old CDN, so nothing breaks.
+https://cdn.mong.ir/9/a.webp -> /cdn/9/a.webp. Missing mirror files return a local 404.
 """
 from __future__ import annotations
 
@@ -10,12 +9,11 @@ import re
 from pathlib import Path
 
 from django.conf import settings
-from django.http import Http404, HttpResponse, HttpResponseRedirect
+from django.http import Http404, HttpResponse
 from django.views.decorators.http import require_safe
 
 from apps.website import images
 
-OLD_CDN = "https://cdn.mong.ir/"
 YEAR = "public, max-age=31536000, immutable"
 # Under ASGI a file response is read whole into memory, so video goes out in slices.
 SLICE = 4 * 1024 * 1024
@@ -92,5 +90,4 @@ def cdn_file(request, path: str):
         content_type = mimetypes.guess_type(raw.name)[0] or "application/octet-stream"
         header = request.headers.get("Range")
         return _ranged(raw, content_type, header) if header else _whole(raw, content_type)
-    query = request.META.get("QUERY_STRING")
-    return HttpResponseRedirect(f"{OLD_CDN}{path}" + (f"?{query}" if query else ""))
+    raise Http404

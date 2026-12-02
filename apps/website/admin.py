@@ -6,9 +6,10 @@ from . import models as m
 
 
 def _thumb(url: str, height: int = 48):
-    if not url:
+    path = site_images.strip_domain(site_images.site_media_url(url))
+    if not path or not path.startswith("/") or path.startswith(("//", "/\\")):
         return "—"
-    return format_html('<img src="{}" style="height:{}px;border-radius:4px">', site_images.site_media_url(url), height)
+    return format_html('<img src="{}" style="height:{}px;border-radius:4px">', path, height)
 
 
 class LegacyAdmin(admin.ModelAdmin):

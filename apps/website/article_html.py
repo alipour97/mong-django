@@ -21,6 +21,8 @@ table of contents, the FAQ, responsive photos and lazy loading).
 from __future__ import annotations
 
 import re
+from pathlib import Path
+from urllib.parse import urlsplit
 from dataclasses import dataclass, field
 
 from bs4 import BeautifulSoup, Comment, Tag
@@ -56,6 +58,7 @@ CLASSES = {
     "section": {"faq"},
 }
 SAFE_HREF = re.compile(r"(?i)^(https?://|mailto:|tel:|/|#)")
+MIRRORED_ARTICLE_IMAGES = Path(__file__).parent / "static/website/article-images"
 SAFE_SRC = re.compile(r"(?i)^(https?://|/|data:image/(png|jpe?g|webp|gif);)")
 ANCHOR = re.compile(r"^[^\s\"'<>#]{1,80}$")
 
@@ -166,6 +169,10 @@ def anchor(text: str, taken: set[str]) -> str:
 def responsive(src: str) -> dict:
     """src/srcset for a stored image path; built images (/img/...) come in several widths."""
     url = images.site_media_url(src)
+    if src.startswith(("https://as3.ninisite.com/", "http://as3.ninisite.com/")):
+        filename = Path(urlsplit(src).path).name
+        if re.fullmatch(r"[a-f0-9-]{36}\.webp", filename) and (MIRRORED_ARTICLE_IMAGES / filename).is_file():
+            url = f"{settings.PUBLIC_BASE_URL.rstrip('/')}{settings.STATIC_URL}website/article-images/{filename}"
     if not src.startswith(f"{settings.PUBLIC_IMG_PATH}/"):
         return {"src": url}
     return {

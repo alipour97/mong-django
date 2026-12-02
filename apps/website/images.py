@@ -30,7 +30,7 @@ from django.conf import settings
 QUALITY = 75
 WIDTHS = (384, 640, 828, 1080, 1920)
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
-LEGACY_CDN = re.compile(r"https?://cdn\.mong\.ir/([^?\"'\s]+)")
+LEGACY_CDN = re.compile(r"https?://cdn\.mong\.ir/([^?\"'\s<>]+)", re.IGNORECASE)
 
 
 def img_root() -> Path:
@@ -120,8 +120,8 @@ def site_media_url(url: str) -> str:
     if key and is_built(key):
         return public_url(key)
     m = LEGACY_CDN.match(url)
-    if m and legacy_local_path(url).exists():
-        return f"{settings.PUBLIC_MEDIA_BASE_URL.rstrip('/')}/cdn/{m.group(1)}"
+    if m:
+        return absolute_media(f"/cdn/{url[m.start(1):]}")
     return url
 
 
@@ -134,7 +134,7 @@ def rewrite_media_in_text(text: str) -> str:
     if not text:
         return text
     text = LOCAL_IN_TEXT.sub(lambda m: absolute_media(m.group(1)), strip_domains_in_text(text))
-    return LEGACY_CDN.sub(lambda m: site_media_url(m.group(0)), text) if "cdn.mong.ir" in text else text
+    return LEGACY_CDN.sub(lambda m: site_media_url(m.group(0)), text)
 
 
 # -----------------------------------------------------------------------------
