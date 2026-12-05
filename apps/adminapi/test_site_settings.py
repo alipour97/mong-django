@@ -70,6 +70,25 @@ class SiteSettingsTests(TestCase):
         self.assertTrue(post.call_args.args[0].endswith("/send/verify"))
         self.assertEqual(post.call_args.kwargs["json"]["parameters"], [{"name": "CODE", "value": "2026"}])
 
+    @override_settings(SMSIR_API_KEY="env-key", SMSIR_ORDER_SHIPPED_URL_PARAM="URL")
+    @patch("apps.smsir.provider_template")
+    @patch("apps.smsir.verify_outcome", return_value="accepted")
+    def test_shipment_pattern_can_use_a_fixed_url(self, send, read_template):
+        url = "https://mong.ir/profile/my-invoices?tab=1"
+        read_template.return_value = f"فاکتور #INVOICE# ارسال شد.\n{url}"
+        self.assertEqual(self.save("sms", {
+            "SMSIR_ORDER_SHIPPED_TEMPLATE_ID": 456,
+            "SMSIR_ORDER_SHIPPED_INVOICE_PARAMETER": "INVOICE",
+            "SMSIR_ORDER_SHIPPED_ORDER_ID_PARAMETER": "",
+        }).status_code, 200)
+        self.assertEqual(self.save("sms", {"SMSIR_ORDER_SHIPPED_INVOICE_PARAMETER": ""}).status_code, 400)
+        preview = self.api.get("/api/admin/v1/SiteSettings/sms/templates/ORDER_SHIPPED").json()["data"]["result"]
+        self.assertNotIn("notice", preview)
+        self.assertEqual(preview["preview"], f"فاکتور 14050123 ارسال شد.\n{url}")
+        self.assertEqual([row["name"] for row in preview["parameters"]], ["INVOICE"])
+        smsir.template("ORDER_SHIPPED").outcome("09121234567", invoice="1234", order_id="15")
+        send.assert_called_once_with("09121234567", 456, {"INVOICE": "1234"})
+
     @override_settings(SMSIR_API_KEY="seed-secret", SMSIR_OTP_TEMPLATE_ID=42, MELLAT_SANDBOX=False,
                        MELLAT_PASSWORD="bank-secret", SNAPPAY_BASE_URL="https://stage.example.com",
                        SNAPPAY_IS_STAGE=True, ERP_WRITES_ENABLED=True)

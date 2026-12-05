@@ -332,7 +332,7 @@ SMSIR_CARD_TRANSFER_APPROVED_TEMPLATE_ID = int(os.getenv("SMSIR_CARD_TRANSFER_AP
 
 SMSIR_ORDER_SHIPPED_TEMPLATE_ID = int(os.getenv("SMSIR_ORDER_SHIPPED_TEMPLATE_ID", "0") or 0)
 SMSIR_ORDER_SHIPPED_INVOICE_PARAM = os.getenv("SMSIR_ORDER_SHIPPED_INVOICE_PARAM", "INVOICE")
-SMSIR_ORDER_SHIPPED_URL_PARAM = os.getenv("SMSIR_ORDER_SHIPPED_URL_PARAM", "URL")
+SMSIR_ORDER_SHIPPED_URL_PARAM = os.getenv("SMSIR_ORDER_SHIPPED_URL_PARAM", "")
 
 # Online payment. SITE_URL is the storefront the customer returns to after paying.
 # (SITE_URL, defined at the top, is also the storefront the customer returns to after paying.)

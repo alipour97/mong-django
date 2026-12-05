@@ -613,7 +613,7 @@ class UpdateView(AdminView):
             if qty < 0 or qty > ln.qty or qty != qty.to_integral_value():
                 return _refused("تعداد ردیف‌ها فقط می‌تواند کم شود.")
             if qty < allocated[ln.pk]:
-                return _refused("ابتدا تعداد تخصیص‌یافته در محموله‌های این فاکتور را بررسی کنید.")
+                return _refused("ابتدا تعداد تخصیص‌یافته در مرسوله‌های این فاکتور را بررسی کنید.")
             ln.qty = qty
         kept = [ln for ln in lines if ln.qty > 0]
         if not kept:

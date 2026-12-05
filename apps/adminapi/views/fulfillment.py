@@ -56,7 +56,7 @@ class FulfillmentView(AdminView):
             return fail("عملیات ارسال معتبر نیست.")
         package_id = request.data.get("shipmentId")
         if package_id is not None and (type(package_id) is not int or not 0 < package_id < 2**63):
-            return fail("شناسه محموله معتبر نیست.")
+            return fail("شناسه مرسوله معتبر نیست.")
         data = {}
         serializer = PackageInput if action == "save" else CorrectionInput if action == "correct" else None
         if serializer:
@@ -67,7 +67,7 @@ class FulfillmentView(AdminView):
         try:
             order = fulfillment.change(order_id, request.user, action, data, package_id)
         except (Invoice.DoesNotExist, Shipment.DoesNotExist):
-            return fail("فاکتور یا محموله یافت نشد.", 404)
+            return fail("فاکتور یا مرسوله یافت نشد.", 404)
         except fulfillment.FulfillmentError as exc:
             return fail(str(exc), 409)
         return ok({"result": fulfillment.panel(order, can_manage=True)})

@@ -119,7 +119,7 @@ def template(event: str) -> Template:
     names = {name: prefix + name.upper() + "_PARAMETER" for name, _, _ in SMS_EVENTS[event][1]}
     config = current("sms", id_key, *names.values())
     return Template(getattr(config, id_key),
-                    {name: getattr(config, key) for name, key in names.items()})
+                    {name: label for name, key in names.items() if (label := getattr(config, key))})
 
 
 def send_otp(mobile: str, code: str) -> bool:

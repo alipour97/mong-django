@@ -19,6 +19,7 @@ class Field:
     maximum: int = 2_147_483_647
     help: str = ""
     choices: tuple = ()
+    optional: bool = False
 
 
 # Each SMS event has a fixed set of values supplied by the application. A manager
@@ -98,7 +99,11 @@ SECTIONS = {
 for event, (_, parameters) in SMS_EVENTS.items():
     SECTIONS["sms"][f"SMSIR_{event}_TEMPLATE_ID"] = Field("شناسه الگوی تأییدشده", "integer")
     for name, label, legacy_key in parameters:
-        SECTIONS["sms"][f"SMSIR_{event}_{name.upper()}_PARAMETER"] = Field(f"نام پارامتر «{label}»", "parameter", legacy_key)
+        optional = event == "ORDER_SHIPPED" and name == "order_id"
+        SECTIONS["sms"][f"SMSIR_{event}_{name.upper()}_PARAMETER"] = Field(
+            f"نام پارامتر «{label}»", "parameter", legacy_key, optional=optional,
+            help="اگر لینک در متن قالب ثابت است، این فیلد را خالی بگذارید." if optional else "",
+        )
 
 
 def _cipher():

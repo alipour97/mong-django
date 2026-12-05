@@ -121,10 +121,12 @@ def panel(order, *, can_manage):
     bundle = catalog.ProductBundle.load(line.product_id for line in lines)
     total = sum(line.qty for line in lines)
     allocated = sum(totals.values())
-    notification = ShipmentNotification.objects.filter(order=order).values_list("state", flat=True).first()
+    notification, notification_result = (ShipmentNotification.objects.filter(order=order)
+                                         .values_list("state", "error").first() or (None, None))
     return {**state, "invoiceNumber": order.number, "canManage": can_manage,
             "total": float(total), "allocated": float(allocated), "remaining": float(total - allocated),
             "notification": notification,
+            "notificationSkipReason": notification_result if notification == ShipmentNotification.State.SKIPPED else None,
             "shipments": parcels_data(parcels, bundle, admin=True),
             "lines": [{**item_data(line, line.qty, bundle), "remaining": float(line.qty - totals[line.id])} for line in lines],
             "carriers": list(ShippingCarrier.objects.filter(is_active=True).values("code", "name")),
@@ -152,13 +154,13 @@ def package_snapshot(parcel):
 
 def find_package(order, package_id):
     if package_id is None:
-        raise FulfillmentError("محموله را مشخص کنید.")
+        raise FulfillmentError("مرسوله را مشخص کنید.")
     return order.shipments.select_related("carrier").get(pk=package_id)
 
 
 def ensure_preparing(order):
     if order.fulfillment_status != Status.PREPARING:
-        raise FulfillmentError("مدیریت اقلام محموله فقط در مرحله آماده‌سازی امکان‌پذیر است.")
+        raise FulfillmentError("مدیریت اقلام مرسوله فقط در مرحله آماده‌سازی امکان‌پذیر است.")
 
 
 def ensure_unique(order, carrier, code, package_id):
@@ -216,7 +218,7 @@ def finalize(order, actor):
     for parcel in parcels:
         items = list(parcel.items.all())
         if not items or not tracking_url(parcel.carrier, parcel.tracking_code) or not TRACKING_CODE.fullmatch(parcel.tracking_code):
-            raise FulfillmentError("اطلاعات یک یا چند محموله ناقص است.")
+            raise FulfillmentError("اطلاعات یک یا چند مرسوله ناقص است.")
         for item in items:
             allocated[item.order_item_id] += item.quantity
     if not lines or dict(allocated) != lines:

@@ -91,7 +91,7 @@ def _clean(field, value):
                 if parts.username or parts.password or parts.query or parts.fragment:
                     raise ValueError
                 return value.rstrip("/")
-            if field.kind == "parameter" and not re.fullmatch(r"[A-Za-z0-9_]{1,64}", value):
+            if field.kind == "parameter" and (value or not field.optional) and not re.fullmatch(r"[A-Za-z0-9_]{1,64}", value):
                 raise ValueError
             return seal(value) if field.kind == "secret" else value
     raise ValueError
@@ -119,7 +119,8 @@ def _validate(section, overrides):
         return
     for event, (label, parameters) in SMS_EVENTS.items():
         prefix = f"SMSIR_{event}_"
-        names = [get(prefix + name.upper() + "_PARAMETER").upper() for name, _, _ in parameters]
+        names = [value.upper() for name, _, _ in parameters
+                 if (value := get(prefix + name.upper() + "_PARAMETER"))]
         if len(names) != len(set(names)):
             raise ValueError(f"نام پارامترهای الگوی «{label}» باید متفاوت باشد.")
 
@@ -134,7 +135,7 @@ class SmsTemplatePreviewView(AdminView):
         examples = {"code": "1234", "invoice": "14050123", "order_id": "4567"}
         parameters = [
             {"name": pattern.parameters[key], "label": label, "example": examples[key]}
-            for key, label, _ in SMS_EVENTS[event][1]
+            for key, label, _ in SMS_EVENTS[event][1] if key in pattern.parameters
         ]
         result = {"templateId": pattern.template_id, "parameters": parameters}
         api_key = value("sms", "SMSIR_API_KEY")
