@@ -7,6 +7,7 @@ from django.db import transaction
 from django.db.models import F, Prefetch, Q
 from django.utils import timezone
 
+from apps import smsir
 from apps.website.models import (
     Branch, Invoice, Shipment, ShipmentEvent, ShipmentItem, ShipmentNotification, ShippingCarrier,
 )
@@ -121,11 +122,11 @@ def panel(order, *, can_manage):
     bundle = catalog.ProductBundle.load(line.product_id for line in lines)
     total = sum(line.qty for line in lines)
     allocated = sum(totals.values())
-    notification, notification_result = (ShipmentNotification.objects.filter(order=order)
-                                         .values_list("state", "error").first() or (None, None))
+    notification, notification_result, notification_attempts = (ShipmentNotification.objects.filter(order=order)
+        .values_list("state", "error", "attempts").first() or (None, None, 0))
     return {**state, "invoiceNumber": order.number, "canManage": can_manage,
             "total": float(total), "allocated": float(allocated), "remaining": float(total - allocated),
-            "notification": notification,
+            "notification": notification, "notificationAttempts": notification_attempts,
             "notificationSkipReason": notification_result if notification == ShipmentNotification.State.SKIPPED else None,
             "shipments": parcels_data(parcels, bundle, admin=True),
             "lines": [{**item_data(line, line.qty, bundle), "remaining": float(line.qty - totals[line.id])} for line in lines],
@@ -208,6 +209,12 @@ def allocations(order, excluding=None):
     return result
 
 
+def send_notification_after_commit(notification_id):
+    from .shipment_notifications import deliver
+
+    transaction.on_commit(lambda: deliver(notification_id), robust=True)
+
+
 def finalize(order, actor):
     if order.fulfillment_status == Status.SHIPPED:
         return
@@ -226,11 +233,43 @@ def finalize(order, actor):
     order.fulfillment_status = Status.SHIPPED
     order.shipped_at = timezone.now()
     order.save(update_fields=["fulfillment_status", "shipped_at"])
-    ShipmentNotification.objects.get_or_create(
+    notification, _ = ShipmentNotification.objects.get_or_create(
         order=order, defaults={"state": ShipmentNotification.State.SKIPPED if order.is_test else ShipmentNotification.State.PENDING,
                                "error": "test_order" if order.is_test else ""},
     )
     audit(order.pk, "finalized", actor)
+    if notification.state == ShipmentNotification.State.PENDING:
+        send_notification_after_commit(notification.pk)
+
+
+def request_notification(order, actor, data, *, manual):
+    if order.fulfillment_status != Status.SHIPPED:
+        raise FulfillmentError("ارسال پیامک فقط برای سفارش نهایی‌شده امکان‌پذیر است.")
+    notification = ShipmentNotification.objects.filter(order=order).first()
+    if not manual and (not notification or notification.state != ShipmentNotification.State.FAILED):
+        raise FulfillmentError("این پیامک در وضعیت قابل تلاش مجدد نیست.")
+    state = notification.state if notification else None
+    attempts = notification.attempts if notification else 0
+    if manual:
+        if state == ShipmentNotification.State.SENDING:
+            raise FulfillmentError("ارسال قبلی در حال انجام است.")
+        if (data["notificationState"], data["notificationAttempts"]) != (state, attempts):
+            raise FulfillmentError("وضعیت پیامک تغییر کرده است. دوباره آن را بررسی و تأیید کنید.")
+        if not smsir.template("ORDER_SHIPPED").enabled:
+            raise FulfillmentError("شناسه قالب «ارسال سفارش» را در تنظیمات پیامک وارد کنید.")
+
+    if notification:
+        updates = {"state": ShipmentNotification.State.PENDING, "error": ""}
+        if manual:
+            updates["manually_requested"] = True
+        changed = ShipmentNotification.objects.filter(pk=notification.pk, state=state, attempts=attempts).update(**updates)
+        if not changed:
+            raise FulfillmentError("وضعیت پیامک تغییر کرده است. دوباره آن را بررسی و تأیید کنید.")
+    else:
+        notification = ShipmentNotification.objects.create(order=order, manually_requested=True)
+    audit(order.pk, "notification_manual_requested" if manual else "notification_requeued", actor,
+          previous_state=state, previous_attempts=attempts)
+    send_notification_after_commit(notification.pk)
 
 
 @transaction.atomic
@@ -260,10 +299,6 @@ def change(order_id, actor, action, data, package_id=None):
                   after=code, reason=data["reason"])
             parcel.tracking_code = code
             parcel.save(update_fields=["tracking_code", "updated_at"])
-    elif action == "retry":
-        if not ShipmentNotification.objects.filter(order=order, state=ShipmentNotification.State.FAILED).update(
-            state=ShipmentNotification.State.PENDING,
-        ):
-            raise FulfillmentError("این پیامک در وضعیت قابل تلاش مجدد نیست.")
-        audit(order.pk, "notification_requeued", actor)
+    elif action in ("retry", "resend"):
+        request_notification(order, actor, data, manual=action == "resend")
     return order

@@ -1518,6 +1518,7 @@ class ShipmentNotification(models.Model):
     state = models.CharField(max_length=10, choices=State.choices, default=State.PENDING)
     attempted_at = models.DateTimeField(null=True, blank=True)
     attempts = models.PositiveIntegerField(default=0)
+    manually_requested = models.BooleanField(default=False)
     error = models.CharField(max_length=128, blank=True)
 
     class Meta:

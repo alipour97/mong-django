@@ -4,7 +4,7 @@ from decimal import Decimal
 from threading import Barrier
 from unittest.mock import patch
 
-from django.db import close_old_connections, connection, connections
+from django.db import close_old_connections, connection, connections, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -224,6 +224,101 @@ class FulfillmentTests(TestCase):
         self.assertEqual(fulfillment.tracking_url(carrier, "00/12"), "https://example.com/track/00%2F12")
         carrier.tracking_url_template = "https://other.org/track/{tracking_code}"
         self.assertEqual(fulfillment.tracking_url(carrier, "00/12"), carrier.tracking_url)
+
+
+class ImmediateShipmentSmsTests(TransactionTestCase):
+    @override_settings(SMSIR_ORDER_SHIPPED_TEMPLATE_ID=987, SMSIR_ORDER_SHIPPED_URL_PARAM="")
+    @patch("apps.smsir.verify_outcome")
+    def test_finalize_and_retry_return_provider_result_without_running_cron(self, send):
+        def respond(*args):
+            self.assertFalse(connection.in_atomic_block)
+            return "rejected" if send.call_count == 1 else "accepted"
+
+        send.side_effect = respond
+        order = new_invoice(status=Status.PREPARING)
+        line = line_for(order)
+        role = AdminRole.objects.create(pk=901, title="Shipping admin", role_type=AdminRole.Type.ADMIN)
+        actor = AdminUser.objects.create(username="operations", cellphone="09120002222", role=role)
+        ShippingCarrier.objects.update_or_create(code="POST", defaults={"name": "پست", "tracking_url": "https://tracking.post.ir/"})
+        fulfillment.change(order.pk, actor, "save", {
+            "carrierCode": "POST", "trackingCode": "00123",
+            "items": [{"id": line.pk, "quantity": Decimal("1")}],
+        })
+
+        with self.assertRaisesRegex(ValueError, "cancel transaction"):
+            with transaction.atomic():
+                fulfillment.change(order.pk, actor, "finalize", {})
+                send.assert_not_called()
+                raise ValueError("cancel transaction")
+        send.assert_not_called()
+        self.assertFalse(ShipmentNotification.objects.filter(order=order).exists())
+
+        client = APIClient()
+        client.force_authenticate(actor)
+        url = f"/api/admin/v1/Invoice/Fulfillment/{order.pk}"
+        response = client.post(url, {"action": "finalize"}, format="json")
+        result = response.json()["data"]["result"]
+        self.assertEqual((result["status"], result["notification"]), (Status.SHIPPED, Notice.FAILED))
+        send.assert_called_once_with(order.customer.cellphone, 987, {"INVOICE": order.number})
+
+        response = client.post(url, {"action": "retry"}, format="json")
+        self.assertEqual(response.json()["data"]["result"]["notification"], Notice.SENT)
+        client.post(url, {"action": "finalize"}, format="json")
+        shipment_notifications.dispatch()
+        self.assertEqual(send.call_count, 2)
+
+
+    @override_settings(SMSIR_ORDER_SHIPPED_TEMPLATE_ID=987, SMSIR_ORDER_SHIPPED_URL_PARAM="")
+    @patch("apps.smsir.verify_outcome", return_value="accepted")
+    def test_confirmed_manual_send_for_historical_order_can_be_repeated(self, send):
+        order = new_invoice(status=Status.SHIPPED)
+        actor = AdminUser.objects.create(username="operations", cellphone="09120002222")
+        notice = ShipmentNotification.objects.create(order=order, state=Notice.SKIPPED, error="historical_order")
+
+        shipment_notifications.dispatch()
+        send.assert_not_called()
+        first = {"notificationState": Notice.SKIPPED, "notificationAttempts": 0}
+        fulfillment.change(order.pk, actor, "resend", first)
+        notice.refresh_from_db()
+        self.assertEqual((notice.state, notice.attempts), (Notice.SENT, 1))
+        self.assertTrue(notice.manually_requested)
+
+        with self.assertRaises(fulfillment.FulfillmentError):
+            fulfillment.change(order.pk, actor, "resend", first)
+        self.assertEqual(send.call_count, 1)
+
+        role = AdminRole.objects.create(pk=901, title="Shipping admin", role_type=AdminRole.Type.ADMIN)
+        actor.role = role
+        actor.save(update_fields=["role"])
+        client = APIClient()
+        client.force_authenticate(actor)
+        url = f"/api/admin/v1/Invoice/Fulfillment/{order.pk}"
+        self.assertEqual(client.post(url, {"action": "resend"}, format="json").status_code, 400)
+        response = client.post(url, {"action": "resend", "notificationState": "sent", "notificationAttempts": 1}, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["data"]["result"]["notificationAttempts"], 2)
+        self.assertEqual(send.call_count, 2)
+        self.assertEqual(ShipmentEvent.objects.filter(order=order, action="notification_manual_requested", actor=actor).count(), 2)
+
+    @override_settings(SMSIR_ORDER_SHIPPED_TEMPLATE_ID=987)
+    @patch("apps.smsir.verify_outcome", return_value="accepted")
+    def test_explicit_send_is_allowed_for_test_order_but_not_during_active_attempt(self, send):
+        order = new_invoice(status=Status.SHIPPED)
+        order.is_test = True
+        order.save(update_fields=["is_test"])
+        actor = AdminUser.objects.create(username="operations", cellphone="09120002222")
+        notice = ShipmentNotification.objects.create(order=order, state=Notice.SENDING, attempts=1)
+
+        with self.assertRaises(fulfillment.FulfillmentError):
+            fulfillment.change(order.pk, actor, "resend", {"notificationState": Notice.SENDING, "notificationAttempts": 1})
+        self.assertFalse(shipment_notifications.finish(notice.pk, Notice.SENT, "accepted", expected_attempt=0))
+        send.assert_not_called()
+
+        ShipmentNotification.objects.filter(pk=notice.pk).update(state=Notice.SKIPPED, error="test_order")
+        fulfillment.change(order.pk, actor, "resend", {"notificationState": Notice.SKIPPED, "notificationAttempts": 1})
+        notice.refresh_from_db()
+        self.assertEqual((notice.state, notice.attempts), (Notice.SENT, 2))
+        send.assert_called_once()
 
 
 class FulfillmentConcurrencyTests(TransactionTestCase):

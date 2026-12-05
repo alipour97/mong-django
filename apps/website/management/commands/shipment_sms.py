@@ -20,6 +20,9 @@ class Command(BaseCommand):
             raise CommandError("--order and --provider-result are required together.")
         job = ShipmentNotification.objects.filter(order_id=order_id).first()
         state = outbox.State.SENT if result == "accepted" else outbox.State.FAILED
-        if not job or not outbox.finish(job.pk, state, "provider_confirmed_" + result, expected=outbox.State.REVIEW):
+        if not job or not outbox.finish(
+            job.pk, state, "provider_confirmed_" + result, expected=outbox.State.REVIEW,
+            expected_attempt=job.attempts,
+        ):
             raise CommandError("There is no notice awaiting reconciliation for this order.")
         self.stdout.write(self.style.SUCCESS(f"Notice reconciled as {state}."))

@@ -12,5 +12,5 @@
 # New LEBAZAI images and AI copy: nightly (00:30 UTC = 04:00 Tehran).
 30 0 * * * cd /app && python manage.py sync_lebazai_images >> /app/public/logs/cron.log 2>&1
 
-# Dispatch durable shipment SMS notices after the order transaction commits
+# Recover shipment SMS notices that remain queued after the immediate attempt
 * * * * * cd /app && python manage.py shipment_sms >> /app/public/logs/cron.log 2>&1

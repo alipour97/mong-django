@@ -17,8 +17,11 @@ STALE = timedelta(minutes=5)
 
 
 @transaction.atomic
-def finish(job_id, state, result, *, expected=State.SENDING):
-    changed = ShipmentNotification.objects.filter(pk=job_id, state=expected).update(state=state, error=result)
+def finish(job_id, state, result, *, expected=State.SENDING, expected_attempt=None):
+    jobs = ShipmentNotification.objects.filter(pk=job_id, state=expected)
+    if expected_attempt is not None:
+        jobs = jobs.filter(attempts=expected_attempt)
+    changed = jobs.update(state=state, error=result)
     if not changed:
         return False
     job = ShipmentNotification.objects.get(pk=job_id)
@@ -40,12 +43,12 @@ def deliver(job_id):
             return False
         job = ShipmentNotification.objects.select_related("order__customer").get(pk=job_id)
     order = job.order
-    if (order.state != Invoice.State.SUCCESSFUL or order.is_deleted or order.is_test
+    if (order.state != Invoice.State.SUCCESSFUL or order.is_deleted or (order.is_test and not job.manually_requested)
             or order.fulfillment_status != Invoice.Fulfillment.SHIPPED):
-        return finish(job_id, State.SKIPPED, "ineligible_order")
+        return finish(job_id, State.SKIPPED, "ineligible_order", expected_attempt=job.attempts)
     mobile = smsir.normalize_mobile(order.customer.cellphone)
     if not re.fullmatch(r"09[0-9]{9}", mobile):
-        return finish(job_id, State.FAILED, "invalid_customer_mobile")
+        return finish(job_id, State.FAILED, "invalid_customer_mobile", expected_attempt=job.attempts)
     try:
         outcome = pattern.outcome(mobile, invoice=order.number, order_id=str(order.pk))
     except Exception:
@@ -56,13 +59,13 @@ def deliver(job_id):
         "rejected": State.FAILED,
         "missing_api_key": State.FAILED,
     }.get(outcome, State.REVIEW)
-    return finish(job_id, state, outcome)
+    return finish(job_id, state, outcome, expected_attempt=job.attempts)
 
 
 def dispatch(limit=50):
     stale = ShipmentNotification.objects.filter(state=State.SENDING, attempted_at__lt=timezone.now() - STALE)
-    for job_id in stale.order_by("attempted_at").values_list("pk", flat=True)[:limit]:
-        finish(job_id, State.REVIEW, "stale_claim")
+    for job_id, attempts in stale.order_by("attempted_at").values_list("pk", "attempts")[:limit]:
+        finish(job_id, State.REVIEW, "stale_claim", expected_attempt=attempts)
     pending = ShipmentNotification.objects.filter(state=State.PENDING).order_by("pk")
     for job_id in pending.values_list("pk", flat=True)[:limit]:
         deliver(job_id)

@@ -4,7 +4,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 
 from apps.storefront import fulfillment
-from apps.website.models import Invoice, Shipment
+from apps.website.models import Invoice, Shipment, ShipmentNotification
 
 from ..envelope import fail, ok
 from ..models import AdminRole
@@ -35,6 +35,11 @@ class CorrectionInput(serializers.Serializer):
     reason = serializers.CharField(max_length=500)
 
 
+class ResendInput(serializers.Serializer):
+    notificationState = serializers.ChoiceField(choices=ShipmentNotification.State.values, allow_null=True)
+    notificationAttempts = serializers.IntegerField(min_value=0, max_value=2**31 - 1)
+
+
 def can_manage(user):
     return bool(user.role and not user.role.is_deleted and user.role.role_type == AdminRole.Type.ADMIN)
 
@@ -52,17 +57,19 @@ class FulfillmentView(AdminView):
         if not isinstance(request.data, dict):
             return fail("اطلاعات ارسال معتبر نیست.")
         action = request.data.get("action")
-        if action not in ("prepare", "save", "delete", "finalize", "correct", "retry"):
+        if action not in ("prepare", "save", "delete", "finalize", "correct", "retry", "resend"):
             return fail("عملیات ارسال معتبر نیست.")
         package_id = request.data.get("shipmentId")
         if package_id is not None and (type(package_id) is not int or not 0 < package_id < 2**63):
             return fail("شناسه مرسوله معتبر نیست.")
         data = {}
-        serializer = PackageInput if action == "save" else CorrectionInput if action == "correct" else None
+        serializer = {"save": PackageInput, "correct": CorrectionInput, "resend": ResendInput}.get(action)
         if serializer:
             form = serializer(data=request.data)
             if not form.is_valid():
-                return fail("تعداد، روش ارسال، کد رهگیری یا دلیل اصلاح را بررسی کنید.")
+                message = ("اطلاعات وضعیت فعلی پیامک معتبر نیست." if action == "resend"
+                           else "تعداد، روش ارسال، کد رهگیری یا دلیل اصلاح را بررسی کنید.")
+                return fail(message)
             data = form.validated_data
         try:
             order = fulfillment.change(order_id, request.user, action, data, package_id)
