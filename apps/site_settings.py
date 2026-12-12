@@ -37,6 +37,8 @@ SMS_EVENTS = {
 
 SECTIONS = {
     "general": {
+        "CLARITY_ENABLED": Field("فعال‌سازی Microsoft Clarity", "boolean", False,
+                                 help="در صورت فعال بودن، تگ Clarity پس از بارگذاری صفحهٔ فروشگاه اجرا می‌شود."),
         "ERP_CONNECTOR": Field("نرم‌افزار فروش", "choice", choices=(("dadehfa", "داده‌فا"), ("samian", "سامیان")),
                                help="منبع همگام‌سازی سایت. ارسال سفارش و مشتری فعلاً برای داده‌فا در دسترس است."),
         "ERP_WRITES_ENABLED": Field("ارسال سفارش و مشتری به داده‌فا", "boolean",

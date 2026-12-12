@@ -17,6 +17,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.site_settings import value as site_value
 from apps.website.models import (
     Banner,
     Branch,
@@ -67,6 +68,13 @@ def _ids(request) -> list[int]:
 # -----------------------------------------------------------------------------
 # Configs, company, theme
 # -----------------------------------------------------------------------------
+class AnalyticsSettingsView(PublicView):
+    def get(self, request):
+        response = ok({"clarityEnabled": site_value("general", "CLARITY_ENABLED") is True})
+        response["Cache-Control"] = "no-store"
+        return response
+
+
 class PrimaryConfigGetConfigView(PublicView):
     """
     GET  PrimaryConfig/GetConfig/<key> -> {"id", "key", "value": <parsed JSON>}

@@ -36,6 +36,7 @@ def _result(section, overrides):
 
     if section == "general":
         return [
+            group(("CLARITY_ENABLED",), "تحلیل رفتار کاربران"),
             group(("ERP_CONNECTOR", "ERP_WRITES_ENABLED", "DADEHFA_CARD_TRANSFER_BANK_ID",
                    "DADEHFA_STOREFRONT_WAREHOUSE_IDS"), "نرم‌افزار فروش"),
             group((key for key in fields if key.startswith("SAMIAN_")), "اتصال سامیان"),

@@ -29,6 +29,29 @@ class SiteSettingsTests(TestCase):
     def stored(self, section, key):
         return SiteSettings.objects.get(pk=section).values[key]
 
+    def test_clarity_defaults_off_and_follows_the_panel_setting(self):
+        SiteSettings.objects.create(pk="general", values={"ERP_WRITES_ENABLED": True})
+        groups = self.api.get("/api/admin/v1/SiteSettings/general").json()["data"]["result"]
+        field = next(field for group in groups for field in group["fields"] if field["key"] == "CLARITY_ENABLED")
+        self.assertEqual(field["kind"], "boolean")
+        self.assertIs(field["value"], False)
+
+        public = APIClient()
+        path = "/api/v1/Setting/GetAnalytics"
+        response = public.get(path)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["result"]["data"], {"clarityEnabled": False})
+        self.assertEqual(response["Cache-Control"], "no-store")
+        self.assertEqual(self.save("general", {"CLARITY_ENABLED": "true"}).status_code, 400)
+
+        for enabled in (True, False):
+            with self.subTest(enabled=enabled):
+                self.assertEqual(self.save("general", {"CLARITY_ENABLED": enabled}).status_code, 200)
+                self.assertIs(self.stored("general", "CLARITY_ENABLED"), enabled)
+                self.assertEqual(public.get(path).json()["result"]["data"], {"clarityEnabled": enabled})
+
+        self.assertIs(self.stored("general", "ERP_WRITES_ENABLED"), True)
+
     @override_settings(ERP_CONNECTOR="dadehfa")
     def test_erp_settings_apply_without_restart_and_exclude_infrastructure(self):
         self.assertEqual(get_connector().name, "dadehfa")
