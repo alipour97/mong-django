@@ -4,6 +4,7 @@ https://cdn.mong.ir/9/a.webp -> /cdn/9/a.webp. Missing mirror files return a loc
 """
 from __future__ import annotations
 
+import logging
 import mimetypes
 import re
 from pathlib import Path
@@ -14,6 +15,8 @@ from django.http import Http404, HttpResponse
 from django.views.decorators.http import require_safe
 
 from apps.website import images
+
+logger = logging.getLogger(__name__)
 
 YEAR = "public, max-age=31536000, immutable"
 # Under ASGI a file response is read whole into memory, so video goes out in slices.
@@ -123,6 +126,7 @@ def media_file(request, path: str):
         content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         header = request.headers.get("Range")
         return _ranged(target, content_type, header) if header else _whole(target, content_type)
+    logger.warning("media_file 404: path=%s target=%s media_root=%s", path, target, settings.MEDIA_ROOT)
     raise Http404
 
 
