@@ -73,7 +73,8 @@ urlpatterns = [
     path("Bank/SnappPayOffer", pay.SnappOfferView.as_view()),
     path("Bank/PaymentVerification", pay.PaymentVerificationView.as_view()),
 
-    # Manual order short links (no login required, scoped to one invoice)
+    # Manual order short links (auto-login session + fallback APIs)
+    path("ManualOrder/<str:code>/Session", manual_orders.ManualOrderSessionView.as_view()),
     path("ManualOrder/<str:code>", manual_orders.ManualOrderDetailView.as_view()),
     path("ManualOrder/<str:code>/Details", manual_orders.ManualOrderUpdateDetailsView.as_view()),
     path("ManualOrder/<str:code>/SnappPayEligible", manual_orders.ManualOrderSnappEligibleView.as_view()),

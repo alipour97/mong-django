@@ -160,15 +160,34 @@ def _pre_invoice(customer, *, lock=False) -> Invoice | None:
     return (invoices.select_for_update() if lock else invoices).first()
 
 
+def _manual_invoice_id_from_auth(request) -> int | None:
+    claims = getattr(request, "auth", None)
+    if isinstance(claims, dict):
+        return _int(claims.get("manual_invoice_id"))
+    return None
+
+
+def _active_pre_invoice(request, *, lock=False) -> Invoice | None:
+    manual_id = _manual_invoice_id_from_auth(request)
+    if manual_id is not None:
+        qs = request.user.invoices.filter(pk=manual_id, state=S.PRE_INVOICE, is_manual=True, is_deleted=False)
+        return (qs.select_for_update() if lock else qs).first()
+    return _pre_invoice(request.user, lock=lock)
+
+
 class CheckoutStageView(CustomerView):
     def post(self, request):
         stage = request.data.get("stage")
         if stage not in (Invoice.CheckoutStage.CHECKOUT, Invoice.CheckoutStage.READY):
             return answer(None, 400, "مرحله خرید نامعتبر است.")
+        manual_id = _manual_invoice_id_from_auth(request)
         invoice_id = _int(request.data.get("invoiceId"))
-        qs = request.user.invoices.filter(state=S.PRE_INVOICE, is_manual=False, is_deleted=False)
-        if invoice_id is not None:
-            qs = qs.filter(pk=invoice_id)
+        if manual_id is not None:
+            qs = request.user.invoices.filter(pk=manual_id, state=S.PRE_INVOICE, is_manual=True, is_deleted=False)
+        else:
+            qs = request.user.invoices.filter(state=S.PRE_INVOICE, is_manual=False, is_deleted=False)
+            if invoice_id is not None:
+                qs = qs.filter(pk=invoice_id)
         inv = qs.order_by("-id").first()
         if not inv:
             return answer(None, 404, "سبد خرید یافت نشد.")
@@ -201,12 +220,28 @@ class AddView(CustomerView):
         if not cart:
             return reply(None, 409, "سبد خرید خالی است، حداقل یک کالا انتخاب نمایید.")
 
+        existing_pre = _active_pre_invoice(request)
+        is_manual_order = bool(existing_pre and existing_pre.is_manual)
+        manual_variants = set(existing_pre.lines.values_list("variant_id", flat=True)) if is_manual_order else set()
+
         bundle, found = _bundle_for([v for v, _, _ in cart])
+        if is_manual_order:
+            bundle = catalog.ProductBundle.load(
+                ProductVariant.objects.filter(id__in=[v for v, _, _ in cart]).values_list("product_id", flat=True),
+                with_images=True,
+            )
+            bundle.only_media = False
+            found = {
+                v.id: (pid, v)
+                for pid in bundle.products
+                for v in bundle.visible_variants(pid)
+                if v.id in {vid for vid, _, _ in cart}
+            }
         listed = {r.id for r in catalog.listing_rows()}
         failed: dict[str, str] = {}
         lines: list[InvoiceLine] = []
         for vid, qty, name in cart:
-            if vid not in found or found[vid][0] not in listed:
+            if vid not in found or (found[vid][0] not in listed and vid not in manual_variants):
                 failed[str(vid)] = "کالای مورد نظر یافت نشد."
                 continue
             pid, v = found[vid]
@@ -232,12 +267,12 @@ class AddView(CustomerView):
         after = sum(int(ln.price_after_reduction * ln.qty) for ln in lines)
         delivery = delivery_cost(method)
         try:
-            voucher = _voucher(gift_number, serial, customer, amount, after, delivery, getattr(_pre_invoice(customer), "pk", None))
+            voucher = _voucher(gift_number, serial, customer, amount, after, delivery, getattr(existing_pre, "pk", None))
         except Refused as exc:
             return reply(None, 400, str(exc))
         with transaction.atomic():
             Customer.objects.select_for_update().get(pk=customer.pk)
-            inv = _pre_invoice(customer, lock=True) or Invoice(customer=customer)
+            inv = _active_pre_invoice(request, lock=True) or Invoice(customer=customer)
             is_new = inv.pk is None
             inv.shipping_method, inv.address = method, address
             snapshot_address(inv, address)
@@ -357,6 +392,8 @@ def _lines(inv: Invoice, bundle=None) -> list[dict]:
     rows = list(inv.lines.all())
     if bundle is None:
         bundle = catalog.ProductBundle.load(ln.product_id for ln in rows)
+        if inv.is_manual:
+            bundle.only_media = False
     stock = {}
     for pid in {ln.product_id for ln in rows} & bundle.products.keys():
         for v in bundle.visible_variants(pid):
@@ -463,7 +500,7 @@ class GiftCardsView(CustomerView):
 
 class LastPreInvoiceView(CustomerView):
     def get(self, request):
-        inv = _pre_invoice(request.user)
+        inv = _active_pre_invoice(request)
         if not inv:
             return reply(None, 404, "پیش فاکتوری وجود ندارد.")
         return reply(full_invoice(inv))

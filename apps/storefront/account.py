@@ -71,14 +71,16 @@ def _key() -> bytes:
     return hashlib.sha512((settings.SECRET_KEY + ":customer").encode()).digest()
 
 
-def issue_token(customer: Customer) -> dict:
+def issue_token(customer: Customer, *, hours: int | None = None, manual_invoice_id: int | None = None) -> dict:
     now = timezone.now()
-    expires = now + timedelta(days=TOKEN_DAYS)
-    token = jwt.encode(
-        {"sub": str(customer.pk), "iss": ISSUER, "iat": int(now.timestamp()), "nbf": int(now.timestamp()),
-         "exp": int(expires.timestamp())},
-        _key(), algorithm=ALGORITHM,
-    )
+    expires = now + (timedelta(hours=hours) if hours is not None else timedelta(days=TOKEN_DAYS))
+    claims = {
+        "sub": str(customer.pk), "iss": ISSUER, "iat": int(now.timestamp()), "nbf": int(now.timestamp()),
+        "exp": int(expires.timestamp()),
+    }
+    if manual_invoice_id is not None:
+        claims["manual_invoice_id"] = int(manual_invoice_id)
+    token = jwt.encode(claims, _key(), algorithm=ALGORITHM)
     # The site keeps only the access token; the refresh token is there for the response shape.
     return {"token": token, "tokenType": "Bearer", "issuedAt": now.isoformat(), "expires": expires.isoformat(),
             "refreshToken": secrets.token_hex(32)}
@@ -99,7 +101,7 @@ class CustomerTokenAuthentication(BaseAuthentication):
         customer = Customer.objects.filter(pk=claims.get("sub"), is_deleted=False, is_active=True).first()
         if customer is None:
             raise AuthenticationFailed("کاربر یافت نشد")
-        return customer, None
+        return customer, claims
 
     def authenticate_header(self, request):
         return "Bearer"

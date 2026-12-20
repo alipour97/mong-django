@@ -50,10 +50,7 @@ from .views import PublicView
 LINK_TTL = timedelta(hours=24)
 CODE_LENGTH = 8
 CODE_ALPHABET = string.ascii_letters + string.digits
-SMS_TEMPLATE_TEXT = (
-    "مشتری گرامی. سفارش مورد نظر شما ایجاد و با مراجعه به لینک زیر میتوانید خرید خود را کامل کنید\n"
-    "https://{link}"
-)
+SMS_TEMPLATE_BODY = "مشتری گرامی. سفارش مورد نظر شما ایجاد و با مراجعه به لینک زیر میتوانید خرید خود را کامل کنید"
 MSG_INVALID_MOBILE = "شماره موبایل معتبر نیست."
 MSG_NOT_FOUND = "لینک سفارش یافت نشد یا نامعتبر است."
 MSG_EXPIRED = "اعتبار این لینک ۲۴ ساعته به پایان رسیده است. لطفاً با پشتیبانی مانگ تماس بگیرید."
@@ -74,12 +71,25 @@ def is_valid_mobile(mobile: str) -> bool:
     return bool(re.fullmatch(r"09[0-9]{9}", mobile))
 
 
-def short_link_url(code: str) -> str:
+def short_link_path(code: str) -> str:
+    """Path segment passed to SMS.ir templates whose domain prefix is fixed (e.g. https://mong.ir/#LINK#)."""
     return f"o/{code}"
 
 
-def sms_message_text(link: str) -> str:
-    return SMS_TEMPLATE_TEXT.format(link=link)
+def short_link_url(code: str) -> str:
+    """Full short link built from SITE_URL (e.g. https://dev.mong.ir/o/<code> or https://mong.ir/o/<code>)."""
+    return f"{settings.SITE_URL.rstrip('/')}/{short_link_path(code)}"
+
+
+def sms_message_text(link_or_code: str) -> str:
+    value = (link_or_code or "").strip()
+    if value.startswith(("http://", "https://")):
+        url = value
+    elif value.startswith("o/"):
+        url = f"{settings.SITE_URL.rstrip('/')}/{value}"
+    else:
+        url = short_link_url(value)
+    return f"{SMS_TEMPLATE_BODY}\n{url}"
 
 
 def generate_unique_code() -> str:
@@ -327,6 +337,46 @@ def _out_of_stock_manual(inv: Invoice) -> bool:
 # -----------------------------------------------------------------------------
 # Public short-link endpoints (no login required, scoped to single invoice)
 # -----------------------------------------------------------------------------
+class ManualOrderSessionView(PublicView):
+    """Issues a 24-hour customer JWT scoped to this manual invoice so the existing /basket page opens logged in."""
+
+    throttle_classes = [ManualOrderThrottle]
+
+    def post(self, request, code: str):
+        from .account import issue_token
+
+        link = _get_link(code)
+        if not link:
+            return answer(None, 404, MSG_NOT_FOUND)
+        inv = link.invoice
+        if inv.state == S.SUCCESSFUL:
+            return answer({"status": "paid", "invoiceNumber": inv.number or str(inv.id)}, 409, "این سفارش قبلاً پرداخت شده است.")
+        if inv.state == S.CANCELLED:
+            return answer({"status": "cancelled", "invoiceNumber": inv.number or str(inv.id)}, 409, "این سفارش لغو شده است.")
+        if inv.state == S.SUSPENDED and _card_transfer_status(inv) == "pending":
+            return answer({"status": "pending_card_transfer", "invoiceNumber": inv.number or str(inv.id)}, 409, "رسید کارت‌به‌کارت این سفارش در انتظار بررسی است.")
+        if link.is_expired:
+            return answer({"status": "expired", "invoiceNumber": inv.number or str(inv.id)}, 410, MSG_EXPIRED)
+
+        customer = inv.customer
+        if not customer.is_active:
+            return answer(None, 403, "دسترسی این حساب کاربری مسدود شده است.")
+
+        ttl_hours = max(1, min(24, int((link.expires_at - timezone.now()).total_seconds() // 3600) + 1))
+        token_data = issue_token(customer, hours=ttl_hours, manual_invoice_id=inv.id)
+        response = answer({
+            **token_data,
+            "status": "active",
+            "invoiceId": inv.id,
+            "invoiceNumber": inv.number or str(inv.id),
+            "redirectTo": "/basket?tab=1",
+        }, message="نشست سفارش ایجاد شد.")
+        response["Cache-Control"] = "private, no-store"
+        response["X-Robots-Tag"] = "noindex, nofollow"
+        response["Referrer-Policy"] = "no-referrer"
+        return response
+
+
 class ManualOrderDetailView(PublicView):
     throttle_classes = [ManualOrderThrottle]
 

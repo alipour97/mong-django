@@ -27,6 +27,7 @@ from apps.storefront.manual_orders import (
     is_valid_mobile,
     load_manual_bundle,
     normalize_mobile,
+    short_link_path,
     short_link_url,
     sms_message_text,
 )
@@ -342,8 +343,9 @@ class CreateManualInvoiceView(AdminView):
             if not method:
                 return fail("روش ارسال یافت نشد.", 404)
 
-        # Optional address
+        # Optional address: if admin supplies a new address, make it the customer's default so /basket selects it immediately.
         addr_obj: CustomerAddress | None = None
+        selected_address_id = to_int(d.get("addressId"))
         addr_data = d.get("address") if isinstance(d.get("address"), dict) else None
         if addr_data and (str(addr_data.get("address") or "").strip() or to_int(addr_data.get("provinceId"))):
             province = Province.objects.filter(id=to_int(addr_data.get("provinceId")), is_deleted=False).first()
@@ -361,6 +363,7 @@ class CreateManualInvoiceView(AdminView):
             if not is_myself and rec_mobile and not is_valid_mobile(rec_mobile):
                 return fail("شماره موبایل گیرنده معتبر نیست.", 400)
             now = timezone.now()
+            customer.addresses.filter(is_default=True).update(is_default=False)
             addr_obj = CustomerAddress.objects.create(
                 customer=customer,
                 province=province,
@@ -372,10 +375,16 @@ class CreateManualInvoiceView(AdminView):
                 mobile=rec_mobile or customer.cellphone,
                 is_myself_recipient=is_myself,
                 title=str(addr_data.get("title") or "آدرس فاکتور دستی").strip()[:255],
-                is_default=not customer.addresses.filter(is_deleted=False, is_default=True).exists(),
+                is_default=True,
                 created=now,
                 last_modified=now,
             )
+        elif selected_address_id:
+            addr_obj = customer.addresses.filter(id=selected_address_id, is_deleted=False).first()
+            if addr_obj and not addr_obj.is_default:
+                customer.addresses.filter(is_default=True).update(is_default=False)
+                addr_obj.is_default = True
+                addr_obj.save(update_fields=["is_default"])
 
         amount = sum(int(ln.price * ln.qty) for ln in lines)
         after = sum(int(ln.price_after_reduction * ln.qty) for ln in lines)
@@ -451,8 +460,8 @@ class SendManualInvoiceSmsView(AdminView):
         if not is_valid_mobile(mobile):
             return fail("شماره موبایل مشتری معتبر نیست.", 400)
 
-        url = short_link_url(link.code)
-        outcome = smsir.send_manual_invoice(mobile, url)
+        link_path = short_link_path(link.code)
+        outcome = smsir.send_manual_invoice(mobile, link_path)
         if outcome == "disabled":
             return fail(
                 "شناسه الگوی پیامک فاکتور دستی در تنظیمات پنل (بخش تنظیمات پیامک) تعریف نشده است. می‌توانید فعلاً لینک یا متن پیامک را کپی کنید.",

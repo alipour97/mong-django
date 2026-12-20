@@ -23,7 +23,7 @@ from apps.website.models import (
     SiteSetting,
     VariantStock,
 )
-from apps.storefront.manual_orders import SMS_TEMPLATE_TEXT, short_link_url
+from apps.storefront.manual_orders import short_link_path, short_link_url, sms_message_text
 
 
 @override_settings(
@@ -103,7 +103,7 @@ class ManualInvoiceModuleTests(TestCase):
         result = self._create_manual()
         self.assertTrue(result["isNewCustomer"])
         self.assertTrue(result["link"].startswith("https://mong.ir/o/"))
-        self.assertEqual(result["smsText"], SMS_TEMPLATE_TEXT.format(link=result["link"]))
+        self.assertEqual(result["smsText"], sms_message_text(result["code"]))
         self.assertEqual(result["payableAmount"], 3_600_000)
 
         inv = Invoice.objects.get(pk=result["invoiceId"])
@@ -224,7 +224,7 @@ class ManualInvoiceModuleTests(TestCase):
         sent_json = post.call_args.kwargs["json"]
         self.assertEqual(sent_json["templateId"], 777111)
         self.assertEqual(sent_json["mobile"], "09123456789")
-        self.assertEqual(sent_json["parameters"], [{"name": "LINK", "value": short_link_url(result["code"])}])
+        self.assertEqual(sent_json["parameters"], [{"name": "LINK", "value": short_link_path(result["code"])}])
         self.assertTrue(SmsLog.objects.filter(mobile="09123456789", template_id=777111, accepted=True).exists())
 
     @override_settings(SMSIR_API_KEY="key", SMSIR_MANUAL_INVOICE_TEMPLATE_ID=0)
@@ -243,3 +243,64 @@ class ManualInvoiceModuleTests(TestCase):
         self.assertTrue(found[0]["isManual"])
         self.assertEqual(found[0]["manualLinkCode"], result["code"])
         self.assertEqual(found[0]["manualLinkUrl"], result["link"])
+
+    @override_settings(SITE_URL="https://dev.mong.ir", PUBLIC_BASE_URL="https://dev.mong.ir")
+    def test_dev_site_url_is_used_in_link_and_sms_preview(self):
+        result = self._create_manual()
+        self.assertTrue(result["link"].startswith("https://dev.mong.ir/o/"))
+        self.assertIn("https://dev.mong.ir/o/", result["smsText"])
+
+    def test_auto_login_session_reuses_basket_endpoints_with_no_image_product(self):
+        # Create manual invoice with an address entered by admin for an existing customer who already had an older address
+        customer = Customer.objects.create(cellphone="09128887766", first_name="نگار", last_name="احمدی")
+        old_addr = CustomerAddress.objects.create(
+            customer=customer, province=self.province, city=self.city,
+            address="آدرس قدیمی", is_default=True, created=timezone.now(),
+        )
+        result = self._create_manual(
+            customerId=customer.id,
+            cellPhone=customer.cellphone,
+            address={
+                "provinceId": self.province.id,
+                "cityId": self.city.id,
+                "address": "آدرس جدید ثبت‌شده توسط ادمین",
+                "zipCode": "1234567890",
+                "isMyselfRecipient": True,
+            },
+        )
+        old_addr.refresh_from_db()
+        self.assertFalse(old_addr.is_default)
+
+        # Open short link -> get 24h auto-login JWT scoped to this manual invoice
+        sess = self.anon.post(f"/api/v1/ManualOrder/{result['code']}/Session")
+        self.assertEqual(sess.status_code, 200, sess.data)
+        token = sess.data["result"]["data"]["token"]
+
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+
+        # Regular GetLastPreInvoice returns the manual invoice with no-image product
+        pre = client.get("/api/v1/Invoice/GetLastPreInvoice")
+        self.assertEqual(pre.data["statusCode"], 200)
+        pre_data = pre.data["result"]["data"]
+        self.assertEqual(pre_data["id"], result["invoiceId"])
+        self.assertEqual(pre_data["customerAddress"]["address"], "آدرس جدید ثبت‌شده توسط ادمین")
+        self.assertIsNone(pre_data["invoiceDetails"][0]["image"])
+
+        # Regular GetCustomerAddress lists the admin-entered address as default
+        addrs = client.get("/api/v1/Customer/GetCustomerAddress")
+        default_addr = next(a for a in addrs.data["result"]["data"] if a["isDefault"])
+        self.assertEqual(default_addr["address"], "آدرس جدید ثبت‌شده توسط ادمین")
+
+        # Regular Invoice/Add accepts the no-image product when updating the manual invoice
+        add = client.post(
+            "/api/v1/Invoice/Add",
+            {
+                "productVariants": [{"productVariantId": self.variant.id, "qty": 2, "name": self.product.title}],
+                "ShippingMethodId": self.shipping.id,
+            },
+            format="json",
+        )
+        self.assertEqual(add.data["statusCode"], 200, add.data)
+        self.assertEqual(add.data["result"]["data"]["id"], result["invoiceId"])
+        self.assertEqual(add.data["result"]["data"]["payableAmount"], 4_100_000)
