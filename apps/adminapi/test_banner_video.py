@@ -77,8 +77,13 @@ class BannerVideoTests(TestCase):
                 data = res.data["data"]["result"]
                 self.assertTrue(data["isVideo"])
                 self.assertEqual(data["format"], "mp4")
+                self.assertEqual(data["processingStatus"], "processing")
                 self.assertTrue(FileMedia.objects.filter(pk=data["id"]).exists())
                 queue_mock.assert_called_once()
+
+                status_res = self.admin_client.get(f"/api/admin/v1/FileMedia/ProcessingStatus/{data['id']}")
+                self.assertEqual(status_res.status_code, 200)
+                self.assertEqual(status_res.data["data"]["result"]["id"], data["id"])
 
     def test_background_video_job_updates_media_and_banner_urls(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -93,7 +98,7 @@ class BannerVideoTests(TestCase):
             with override_settings(MEDIA_ROOT=tmp, MEDIA_URL="/media/"):
                 with patch("apps.adminapi.uploads.get_ffmpeg_binary", return_value="/usr/bin/ffmpeg"), \
                      patch("apps.adminapi.uploads.subprocess.run") as run_mock:
-                    from apps.adminapi.uploads import _process_video_job
+                    from apps.adminapi.uploads import _process_video_job, read_video_status
 
                     def fake_ffmpeg(cmd, **_kwargs):
                         Path(cmd[-1]).write_bytes(b"mp4-optimized")
@@ -105,6 +110,12 @@ class BannerVideoTests(TestCase):
                     first_cmd = run_mock.call_args_list[0].args[0]
                     self.assertIn("-threads", first_cmd)
                     self.assertIn("1", first_cmd)
+
+                    status = read_video_status(fm.pk)
+                    self.assertIsNotNone(status)
+                    self.assertEqual(status["state"], "done")
+                    self.assertEqual(status["url"], new_url)
+                    self.assertTrue(status["posterUrl"].endswith("sample_poster.webp"))
 
             fm.refresh_from_db()
             banner.refresh_from_db()

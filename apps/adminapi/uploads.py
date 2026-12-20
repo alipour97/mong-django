@@ -13,6 +13,7 @@ needs no change in the data.
 """
 from __future__ import annotations
 
+import json
 import logging
 import shutil
 import subprocess
@@ -136,6 +137,74 @@ def make_mobile_video(video: Path, ffmpeg_bin: str | None = None) -> None:
         logger.warning("Could not generate mobile video for %s: %s", video, exc)
 
 
+def _status_path(file_media_id: int) -> Path:
+    return Path(settings.MEDIA_ROOT) / "uploads" / ".status" / f"{int(file_media_id)}.json"
+
+
+def write_video_status(
+    file_media_id: int,
+    state: str,
+    *,
+    url: str = "",
+    poster_url: str = "",
+    error: str = "",
+) -> None:
+    try:
+        path = _status_path(file_media_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(
+            json.dumps(
+                {
+                    "state": state,
+                    "url": url,
+                    "posterUrl": poster_url,
+                    "error": error,
+                    "updatedAt": timezone.now().isoformat(),
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        tmp.replace(path)
+    except Exception:
+        logger.warning("Could not write video status for file_media_id=%s", file_media_id)
+
+
+def read_video_status(file_media_id: int) -> dict | None:
+    try:
+        path = _status_path(file_media_id)
+        if not path.is_file():
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _extract_poster(ffmpeg_bin: str, video: Path, out: Path, width: int) -> bool:
+    """Try 0.5s first to avoid pure-black fade-in frames, falling back to 0s for very short clips."""
+    for timestamp in ("00:00:00.500", "00:00:00.000"):
+        try:
+            subprocess.run(
+                [
+                    ffmpeg_bin, "-y", "-threads", "1",
+                    "-ss", timestamp, "-i", str(video),
+                    "-vframes", "1",
+                    "-vf", f"scale='min({width},iw)':-1",
+                    "-q:v", str(POSTER_QUALITY),
+                    str(out),
+                ],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=30, check=True,
+            )
+            if out.is_file() and out.stat().st_size > 0:
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def make_video_variants(video: Path, ffmpeg_bin: str | None = None, *, include_mobile: bool = True) -> None:
     """The files the site shows next to a video: <stem>_poster.webp (desktop),
     <stem>_poster_mobile.webp and optionally <stem>_mobile.mp4 (phones, no sound)."""
@@ -143,16 +212,10 @@ def make_video_variants(video: Path, ffmpeg_bin: str | None = None, *, include_m
     if not ffmpeg_bin:
         return
 
-    def run(args: list[str], what: str, timeout: int) -> None:
-        try:
-            subprocess.run([ffmpeg_bin, "-y", "-threads", "1", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           timeout=timeout, check=True)
-        except Exception as exc:
-            logger.warning("Could not generate %s for %s: %s", what, video, exc)
-
     for width, suffix in ((POSTER_WIDTH, "_poster"), (POSTER_MOBILE_WIDTH, "_poster_mobile")):
-        run(["-ss", "00:00:00.000", "-i", str(video), "-vframes", "1", "-vf", f"scale='min({width},iw)':-1",
-             "-q:v", str(POSTER_QUALITY), str(video.with_name(f"{video.stem}{suffix}.webp"))], "poster", 30)
+        out = video.with_name(f"{video.stem}{suffix}.webp")
+        if not _extract_poster(ffmpeg_bin, video, out, width):
+            logger.warning("Could not generate poster %s for %s", suffix, video)
     if include_mobile:
         make_mobile_video(video, ffmpeg_bin)
 
@@ -163,9 +226,23 @@ def _process_video_job(file_media_id: int | None, target: Path, old_url: str) ->
     logger.info("video job started: file_media_id=%s path=%s", file_media_id, target)
     try:
         close_old_connections()
+        ffmpeg_bin = get_ffmpeg_binary()
+        if not ffmpeg_bin:
+            if file_media_id is not None:
+                write_video_status(
+                    file_media_id, "failed", url=old_url,
+                    error="ابزار ffmpeg روی سرور در دسترس نیست؛ فایل اصلی بدون تبدیل ذخیره شد.",
+                )
+            return
+
         optimized = optimize_video(target, build_mobile=True)
         relative = optimized.relative_to(settings.MEDIA_ROOT)
         new_url = f"{settings.MEDIA_URL}{relative.as_posix()}"
+        poster_path = optimized.with_name(f"{optimized.stem}_poster.webp")
+        poster_url = (
+            f"{settings.MEDIA_URL}{poster_path.relative_to(settings.MEDIA_ROOT).as_posix()}"
+            if poster_path.is_file() else ""
+        )
         new_size = optimized.stat().st_size if optimized.exists() else None
         if file_media_id is not None:
             with transaction.atomic():
@@ -182,17 +259,25 @@ def _process_video_job(file_media_id: int | None, target: Path, old_url: str) ->
                 if new_url != old_url:
                     Banner.objects.filter(media_url=old_url).update(media_url=new_url)
                     MediaAttachment.objects.filter(media_url=old_url).update(media_url=new_url)
+            write_video_status(file_media_id, "done", url=new_url, poster_url=poster_url)
         logger.info(
-            "video job completed: file_media_id=%s final_url=%s size=%s elapsed=%.1fs",
-            file_media_id, new_url, new_size, time.monotonic() - started,
+            "video job completed: file_media_id=%s final_url=%s poster=%s size=%s elapsed=%.1fs",
+            file_media_id, new_url, bool(poster_url), new_size, time.monotonic() - started,
         )
     except Exception:
         logger.exception("video job failed: file_media_id=%s path=%s", file_media_id, target)
+        if file_media_id is not None:
+            write_video_status(
+                file_media_id, "failed", url=old_url,
+                error="تبدیل ویدیو با خطا مواجه شد؛ فایل اصلی ذخیره شده است.",
+            )
     finally:
         close_old_connections()
 
 
 def queue_video_processing(file_media_id: int | None, target: Path, old_url: str) -> None:
+    if file_media_id is not None:
+        write_video_status(file_media_id, "processing", url=old_url)
     threading.Thread(
         target=_process_video_job,
         args=(file_media_id, target, old_url),

@@ -205,6 +205,7 @@ urlpatterns = [
     path("FileMedia/UploadFile", gallery.UploadView.as_view()),
     path("FileMedia/GetFilteredMedia", gallery.FilteredView.as_view()),
     path("FileMedia/GetFileMediaById/<int:file_id>", gallery.ByIdView.as_view()),
+    path("FileMedia/ProcessingStatus/<int:file_id>", gallery.ProcessingStatusView.as_view()),
     path("FileMedia/GetAllTags", gallery.TagsView.as_view()),
     path("FileMedia/AddTag", gallery.AddTagView.as_view()),
     path("FileMedia/AddTagsToFile", gallery.TagsToFileView.as_view()),
