@@ -26,7 +26,7 @@ from django.utils import timezone
 
 from apps.storefront import catalog
 from apps.website import images as site_images
-from apps.website.media import is_video_url
+from apps.website.media import is_video_url, video_poster_url
 from apps.website.models import FileFormat, FileMedia, FileMediaTag, FileTag, MediaAttachment
 
 from .. import products as index
@@ -55,8 +55,14 @@ def _dto(f: FileMedia, formats: dict[int, FileFormat], tags: dict[int, list[dict
     fmt = formats.get(f.format_id)
     ext = fmt.extension if fmt else ""
     is_video = bool(fmt and fmt.type.lower() == "video") or is_video_url(f.url)
+    poster = video_poster_url(f.url) if is_video else ""
+    status_info = uploads.read_video_status(f.id) if is_video else None
+    processing_status = status_info.get("state") if status_info else "ready"
     return {
         "id": f.id, "fileName": f.file_name, "url": _url(f.url), "format": ext, "isVideo": is_video,
+        "posterUrl": _url(poster) if poster else "",
+        "processingStatus": processing_status,
+        "processingError": (status_info or {}).get("error", "") if processing_status == "failed" else "",
         "favorite": f.favorite, "used": f.used, "alternative": f.alternative, "tooltipTitle": f.tooltip_title,
         "tags": tags.get(f.id, []),
     }
@@ -106,8 +112,34 @@ class UploadView(AdminView):
             return fail(str(exc), 400)
         fmt = FileFormat.objects.filter(id=f.format_id).first()
         is_video = bool(fmt and fmt.type.lower() == "video") or is_video_url(f.url)
+        poster = video_poster_url(f.url) if is_video else ""
         return ok({"result": {
             "id": f.id, "url": _url(f.url), "format": fmt.extension if fmt else "", "isVideo": is_video,
+            "posterUrl": _url(poster) if poster else "",
+            "processingStatus": "processing" if is_video else "ready",
+        }})
+
+
+class ProcessingStatusView(AdminView):
+    writer_ok = True
+
+    def get(self, request, file_id: int):
+        f = FileMedia.objects.filter(id=file_id, is_deleted=False).first()
+        if not f:
+            return fail(NOT_FOUND, 404)
+        fmt = FileFormat.objects.filter(id=f.format_id).first()
+        is_video = bool(fmt and fmt.type.lower() == "video") or is_video_url(f.url)
+        poster = video_poster_url(f.url) if is_video else ""
+        status_info = uploads.read_video_status(f.id) if is_video else None
+        processing_status = status_info.get("state") if status_info else "ready"
+        return ok({"result": {
+            "id": f.id,
+            "url": _url(f.url),
+            "format": fmt.extension if fmt else "",
+            "isVideo": is_video,
+            "posterUrl": _url(poster) if poster else "",
+            "processingStatus": processing_status,
+            "error": (status_info or {}).get("error", "") if processing_status == "failed" else "",
         }})
 
 

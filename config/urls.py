@@ -17,7 +17,7 @@ def health_check(request):
         "erp": site_value('general', 'ERP_CONNECTOR'),
     })
 
-from apps.website.media import cdn_file
+from apps.website.media import cdn_file, media_file
 from apps.website.views import image_variant
 from django.urls import re_path
 
@@ -35,6 +35,7 @@ urlpatterns = [
     # SnappPay search, in the SearchWise WooCommerce plugin's shape (apps/storefront/searchwise_feed.py)
     re_path(r"^(?:api/)?wp-json/v1/product/feed/?$", SearchwiseFeedView.as_view(), name="searchwise-feed"),
     re_path(r"^(?:api/)?img/(?P<key>.+)$", image_variant),
+    re_path(r"^(?:api/)?media/(?P<path>.+)$", media_file),
     re_path(r"^(?:api/)?cdn/(?P<path>.+)$", cdn_file),
 ]
 

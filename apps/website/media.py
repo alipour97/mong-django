@@ -114,6 +114,19 @@ def _ranged(file: Path, content_type: str, header: str) -> HttpResponse:
 
 
 @require_safe
+def media_file(request, path: str):
+    """Serve files under MEDIA_ROOT in production (with Range support for videos)."""
+    if any(part.startswith(".") for part in Path(path).parts):
+        raise Http404
+    target = _inside(Path(settings.MEDIA_ROOT), path)
+    if target.is_file():
+        content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        header = request.headers.get("Range")
+        return _ranged(target, content_type, header) if header else _whole(target, content_type)
+    raise Http404
+
+
+@require_safe
 def cdn_file(request, path: str):
     built = _built(path, request.GET.get("w"))
     if built:
