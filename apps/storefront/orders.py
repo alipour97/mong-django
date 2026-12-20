@@ -156,7 +156,7 @@ class ShippingMethodsView(CustomerView):
 # Pre-invoice
 # -----------------------------------------------------------------------------
 def _pre_invoice(customer, *, lock=False) -> Invoice | None:
-    invoices = customer.invoices.filter(state=S.PRE_INVOICE, is_deleted=False).order_by("-id")
+    invoices = customer.invoices.filter(state=S.PRE_INVOICE, is_manual=False, is_deleted=False).order_by("-id")
     return (invoices.select_for_update() if lock else invoices).first()
 
 
@@ -166,7 +166,7 @@ class CheckoutStageView(CustomerView):
         if stage not in (Invoice.CheckoutStage.CHECKOUT, Invoice.CheckoutStage.READY):
             return answer(None, 400, "مرحله خرید نامعتبر است.")
         invoice_id = _int(request.data.get("invoiceId"))
-        qs = request.user.invoices.filter(state=S.PRE_INVOICE, is_deleted=False)
+        qs = request.user.invoices.filter(state=S.PRE_INVOICE, is_manual=False, is_deleted=False)
         if invoice_id is not None:
             qs = qs.filter(pk=invoice_id)
         inv = qs.order_by("-id").first()
@@ -471,13 +471,13 @@ class LastPreInvoiceView(CustomerView):
 
 class DeletePreInvoiceView(CustomerView):
     def get(self, request, invoice_id: int):
-        n = request.user.invoices.filter(id=invoice_id, state=S.PRE_INVOICE, is_deleted=False).update(is_deleted=True)
+        n = request.user.invoices.filter(id=invoice_id, state=S.PRE_INVOICE, is_manual=False, is_deleted=False).update(is_deleted=True)
         return reply(True, message="اطلاعات با موفقیت حذف شدند.") if n else reply(False, 400, "فاکتور یافت نشد")
 
 
 class ClearCartView(CustomerView):
     def post(self, request):
-        request.user.invoices.filter(state=S.PRE_INVOICE, is_deleted=False).update(is_deleted=True)
+        request.user.invoices.filter(state=S.PRE_INVOICE, is_manual=False, is_deleted=False).update(is_deleted=True)
         return reply(True, message="سبد خرید خالی شد.")
 
 

@@ -46,6 +46,7 @@ from apps.storefront.envelope import jalali
 from apps.storefront import fulfillment
 from apps.storefront.card_transfers import review as review_card_transfer
 from apps.storefront.journey import record_status, status_time
+from apps.storefront.manual_orders import short_link_url, sms_message_text
 from apps.storefront.orders import coupon_deduction
 from apps.storefront.payments import SNAPPPAY, snapp_order
 from apps.website.models import CARD_TRANSFER, CardTransferReceipt, City, CompanyInfo, Customer, Invoice, InvoicePayment, Product, ProductComment, ProductSamianLink, Province
@@ -161,7 +162,7 @@ def _site(*, visible_receipts=None, include_linked=False):
         site_orders |= fulfillment.ELIGIBLE
     return (Invoice.objects.filter(site_orders, is_deleted=False)
             .annotate(invoice_date=Coalesce("paid_at", Subquery(payment_date), "created"))
-            .select_related("customer", "shipping_method__type", "address").prefetch_related("payments", "lines"))
+            .select_related("customer", "shipping_method__type", "address", "manual_link").prefetch_related("payments", "lines"))
 
 
 def _paid_by(inv: Invoice):
@@ -225,12 +226,21 @@ def _site_header(inv: Invoice) -> dict:
     after = inv.amount - inv.reduction_amount
     snapp, paid = (_snapp_payment(inv) if inv.samian_transaction_id is None else None), _paid_by(inv)
     changed_at = status_time(inv)
+    manual_link = getattr(inv, "manual_link", None) if inv.is_manual else None
+    manual_url = short_link_url(manual_link.code) if manual_link else None
     return {
         "id": inv.id, "invoiceNumber": inv.number, "customerId": c.id, "customerName": c.first_name, "customerLastName": c.last_name,
         "qty": float(sum(ln.qty for ln in lines)), "createDate": inv.invoice_date.isoformat(),
         "createDatePersian": jalali(inv.invoice_date, with_time=False), "branchId": None, "branchTitle": None,
         "invoiceState": inv.state, "invoiceType": inv.state,
         "siteInvoiceId": inv.pk, "invoiceSource": "site",
+        "isManual": inv.is_manual,
+        "manualLinkCode": manual_link.code if manual_link else None,
+        "manualLinkUrl": manual_url,
+        "manualSmsText": sms_message_text(manual_url) if manual_url else None,
+        "manualLinkExpiresAt": manual_link.expires_at.isoformat() if manual_link else None,
+        "manualLinkExpired": manual_link.is_expired if manual_link else False,
+        "manualSmsSentAt": manual_link.sms_sent_at.isoformat() if manual_link and manual_link.sms_sent_at else None,
         **_fulfillment_header(inv),
         "statusChangedAt": changed_at.isoformat() if changed_at else None,
         "checkoutStage": inv.checkout_stage,

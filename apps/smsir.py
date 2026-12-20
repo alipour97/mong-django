@@ -128,3 +128,7 @@ def send_otp(mobile: str, code: str) -> bool:
 
 def send_invoice(mobile: str, number: str) -> bool:
     return template("INVOICE").send(mobile, invoice=number)
+
+
+def send_manual_invoice(mobile: str, link: str) -> str:
+    return template("MANUAL_INVOICE").outcome(mobile, link=link)

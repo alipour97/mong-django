@@ -10,6 +10,7 @@ from .activity import ProductActivityView
 from . import blog
 from . import interactions as act
 from . import orders
+from . import manual_orders
 from . import payments as pay
 from .card_transfers import SubmitCardTransferView
 from . import views as v
@@ -71,6 +72,13 @@ urlpatterns = [
     path("Bank/CardTransfer/<int:invoice_id>", SubmitCardTransferView.as_view()),
     path("Bank/SnappPayOffer", pay.SnappOfferView.as_view()),
     path("Bank/PaymentVerification", pay.PaymentVerificationView.as_view()),
+
+    # Manual order short links (no login required, scoped to one invoice)
+    path("ManualOrder/<str:code>", manual_orders.ManualOrderDetailView.as_view()),
+    path("ManualOrder/<str:code>/Details", manual_orders.ManualOrderUpdateDetailsView.as_view()),
+    path("ManualOrder/<str:code>/SnappPayEligible", manual_orders.ManualOrderSnappEligibleView.as_view()),
+    path("ManualOrder/<str:code>/Pay", manual_orders.ManualOrderPayView.as_view()),
+    path("ManualOrder/<str:code>/CardTransfer", manual_orders.ManualOrderCardTransferView.as_view()),
 
     # Blog
     path("Article/GetRecentArticles", blog.RecentView.as_view()),

@@ -1383,6 +1383,11 @@ class Invoice(models.Model):
     erp_error = models.TextField(_("خطای ارسال به نرم‌افزار فروش"), blank=True, default="")
     # Paid in a gateway's test mode: no money moved, so it never reaches the software.
     is_test = models.BooleanField(_("سفارش تست"), default=False, db_index=True)
+    is_manual = models.BooleanField(_("فاکتور دستی"), default=False, db_index=True)
+    created_by = models.ForeignKey(
+        "adminapi.AdminUser", null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="+", verbose_name=_("ایجادشده توسط"),
+    )
     coupon_id = models.BigIntegerField(_("شناسه کوپن در نرم‌افزار فروش"), null=True, blank=True)
     gift_card_id = models.BigIntegerField(_("شناسه کارت هدیه در نرم‌افزار فروش"), null=True, blank=True)
     coupon_reduction = models.DecimalField(_("درصد کوپن"), max_digits=8, decimal_places=3, default=0)
@@ -1550,6 +1555,30 @@ class CardTransferReceipt(models.Model):
     payment = models.OneToOneField(InvoicePayment, on_delete=models.CASCADE, related_name="transfer_receipt")
     image = models.BinaryField(editable=False)
     reviewed_by = models.ForeignKey("adminapi.AdminUser", null=True, blank=True, on_delete=models.SET_NULL)
+
+
+class ManualInvoiceLink(models.Model):
+    """Short temporary link (24h) allowing a customer to complete and pay a manual invoice without logging in."""
+
+    invoice = models.OneToOneField(Invoice, on_delete=models.CASCADE, related_name="manual_link")
+    code = models.CharField(_("کد کوتاه لینک"), max_length=16, unique=True, db_index=True)
+    expires_at = models.DateTimeField(_("زمان انقضا"), db_index=True)
+    sms_sent_at = models.DateTimeField(_("آخرین ارسال پیامک"), null=True, blank=True)
+    sms_send_count = models.PositiveIntegerField(_("تعداد ارسال پیامک"), default=0)
+    created_by = models.ForeignKey("adminapi.AdminUser", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = _("لینک موقت فاکتور دستی")
+        verbose_name_plural = _("لینک‌های موقت فاکتورهای دستی")
+
+    def __str__(self) -> str:
+        return f"{self.code} → #{self.invoice.number or self.invoice_id}"
+
+    @property
+    def is_expired(self) -> bool:
+        return timezone.now() >= self.expires_at
 
 
 # -----------------------------------------------------------------------------

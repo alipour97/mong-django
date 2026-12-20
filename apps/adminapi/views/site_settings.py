@@ -133,7 +133,7 @@ class SmsTemplatePreviewView(AdminView):
         pattern = smsir.template(event)
         if not pattern.enabled:
             return fail("برای این پیام شناسه الگو تنظیم نشده است.", 404)
-        examples = {"code": "1234", "invoice": "14050123", "order_id": "4567"}
+        examples = {"code": "1234", "invoice": "14050123", "order_id": "4567", "link": "o/Ab3kX9q2"}
         parameters = [
             {"name": pattern.parameters[key], "label": label, "example": examples[key]}
             for key, label, _ in SMS_EVENTS[event][1] if key in pattern.parameters

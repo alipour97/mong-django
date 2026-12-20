@@ -33,6 +33,9 @@ SMS_EVENTS = {
         ("invoice", "شماره فاکتور", "SMSIR_ORDER_SHIPPED_INVOICE_PARAM"),
         ("order_id", "شناسه پیگیری سفارش", "SMSIR_ORDER_SHIPPED_URL_PARAM"),
     )),
+    "MANUAL_INVOICE": ("لینک پرداخت فاکتور دستی", (
+        ("link", "لینک تکمیل سفارش", "SMSIR_MANUAL_INVOICE_PARAM"),
+    )),
 }
 
 SECTIONS = {

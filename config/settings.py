@@ -334,6 +334,9 @@ SMSIR_ORDER_SHIPPED_TEMPLATE_ID = int(os.getenv("SMSIR_ORDER_SHIPPED_TEMPLATE_ID
 SMSIR_ORDER_SHIPPED_INVOICE_PARAM = os.getenv("SMSIR_ORDER_SHIPPED_INVOICE_PARAM", "INVOICE")
 SMSIR_ORDER_SHIPPED_URL_PARAM = os.getenv("SMSIR_ORDER_SHIPPED_URL_PARAM", "")
 
+SMSIR_MANUAL_INVOICE_TEMPLATE_ID = int(os.getenv("SMSIR_MANUAL_INVOICE_TEMPLATE_ID", "189339") or 0)
+SMSIR_MANUAL_INVOICE_PARAM = os.getenv("SMSIR_MANUAL_INVOICE_PARAM", "LINK")
+
 # Online payment. SITE_URL is the storefront the customer returns to after paying.
 # (SITE_URL, defined at the top, is also the storefront the customer returns to after paying.)
 ZARINPAL_MERCHANT_ID = os.getenv("ZARINPAL_KEY", "")

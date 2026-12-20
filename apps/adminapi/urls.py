@@ -13,7 +13,7 @@ from apps.website.models import MediaAttachment
 
 from .views import (
     activity, auth, banners, blog, categories, collections, comments, configs, cooperation, coupons, customers, customize, dashboard, gallery,
-    fulfillment, invoices, products, tags, users,
+    fulfillment, invoices, manual_invoices, products, tags, users,
 )
 
 from .views.shipping_carriers import ShippingCarriersView
@@ -51,6 +51,12 @@ urlpatterns = [
     path("Invoice/ValidateCorruptedInvoices", invoices.NotYetView.as_view()),
     path("Invoice/UpdateInvoice/<int:invoice_id>", invoices.UpdateView.as_view()),
     path("Invoice/CancelInvoice/<int:invoice_id>", invoices.CancelView.as_view()),
+    path("Invoice/Manual/SearchCustomer", manual_invoices.SearchCustomerView.as_view()),
+    path("Invoice/Manual/SearchProducts", manual_invoices.SearchProductsView.as_view()),
+    path("Invoice/Manual/Create", manual_invoices.CreateManualInvoiceView.as_view()),
+    path("Invoice/Manual/<int:invoice_id>", manual_invoices.ManualInvoiceLinkInfoView.as_view()),
+    path("Invoice/Manual/<int:invoice_id>/SendSms", manual_invoices.SendManualInvoiceSmsView.as_view()),
+    path("Invoice/Manual/<int:invoice_id>/RegenerateLink", manual_invoices.RegenerateLinkView.as_view()),
     path("Products/TopSelling", dashboard.TopSellingView.as_view()),
     path("Products/TopSellingGroupProduct", dashboard.TopSellingGroupsView.as_view()),
 
