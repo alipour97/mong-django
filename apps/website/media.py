@@ -7,6 +7,7 @@ from __future__ import annotations
 import mimetypes
 import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.http import Http404, HttpResponse
@@ -20,6 +21,38 @@ SLICE = 4 * 1024 * 1024
 RANGE = re.compile(r"bytes=(\d*)-(\d*)$")
 
 mimetypes.add_type("video/mp4", ".mov")
+
+VIDEO_EXTENSIONS = {"mp4", "mov", "m4v", "mkv", "avi", "webm", "flv", "wmv"}
+
+
+def is_video_url(url: str | None) -> bool:
+    if not url:
+        return False
+    path = urlsplit(str(url)).path
+    return Path(path).suffix.lower().lstrip(".") in VIDEO_EXTENSIONS
+
+
+def _sibling_media_url(url: str | None, suffix: str) -> str:
+    if not is_video_url(url):
+        return ""
+    path = urlsplit(str(url)).path
+    media_prefix = settings.MEDIA_URL.rstrip("/") + "/"
+    if not path.startswith(media_prefix):
+        return ""
+    rel = path[len(media_prefix):]
+    file = Path(settings.MEDIA_ROOT) / rel
+    candidate = file.with_name(f"{file.stem}{suffix}")
+    if candidate.is_file():
+        return f"{media_prefix}{candidate.relative_to(settings.MEDIA_ROOT).as_posix()}"
+    return ""
+
+
+def video_poster_url(url: str | None) -> str:
+    return _sibling_media_url(url, "_poster.webp")
+
+
+def mobile_video_url(url: str | None) -> str:
+    return _sibling_media_url(url, "_mobile.mp4")
 
 
 def _inside(root: Path, path: str) -> Path:

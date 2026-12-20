@@ -17,6 +17,7 @@ from django.utils import timezone
 
 from apps.storefront import catalog
 from apps.website import images as site_images
+from apps.website.media import is_video_url, video_poster_url
 from apps.website.models import Banner, FileMedia
 
 from ..envelope import fail, ok
@@ -28,9 +29,11 @@ NOT_FOUND = "بنر با این شناسه وجود ندارد."
 
 
 def _dto(b: Banner) -> dict:
+    poster = video_poster_url(b.media_url)
     return {
         "id": b.id, "mediaUrl": _url(b.media_url), "isActive": b.is_active, "link": b.link,
         "displayPriority": b.display_priority, "isBanner": b.is_banner,
+        "isVideo": is_video_url(b.media_url), "posterUrl": _url(poster) if poster else "",
         "showButton": b.show_button, "buttonText": b.button_text, "buttonSize": b.button_size,
     }
 
@@ -75,7 +78,7 @@ class SaveView(AdminView):
         d = request.data if isinstance(request.data, dict) else {}
         media_url = (d.get("mediaUrl") or "").strip()
         if not media_url:
-            return fail("تصویر بنر الزامی است", 400)
+            return fail("تصویر یا ویدیو بنر الزامی است", 400)
         bid = to_int(d.get("id"))
         b = Banner(created=timezone.now())
         if bid:

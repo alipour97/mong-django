@@ -3,12 +3,18 @@ from django.utils.html import format_html, format_html_join
 
 from . import images as site_images
 from . import models as m
+from .media import is_video_url
 
 
 def _thumb(url: str, height: int = 48):
     path = site_images.strip_domain(site_images.site_media_url(url))
     if not path or not path.startswith("/") or path.startswith(("//", "/\\")):
         return "—"
+    if is_video_url(path):
+        return format_html(
+            '<video src="{}" muted playsinline preload="metadata" style="height:{}px;border-radius:4px"></video>',
+            path, height,
+        )
     return format_html('<img src="{}" style="height:{}px;border-radius:4px">', path, height)
 
 

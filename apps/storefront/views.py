@@ -210,16 +210,22 @@ class CategoryGetSliderBannerSummariesView(PublicView):
     """POST Category/GetSliderBannerSummaries {"items": [banner ids]} -> active banners in that order."""
 
     def post(self, request):
+        from apps.website.media import is_video_url, mobile_video_url, video_poster_url
+
         ids = _ids(request)
         found = Banner.objects.filter(id__in=ids, is_deleted=False, is_active=True).in_bulk()
-        banners = [
-            {
+        banners = []
+        for b in (found[i] for i in ids if i in found):
+            poster = video_poster_url(b.media_url)
+            mobile = mobile_video_url(b.media_url)
+            banners.append({
                 "id": b.id, "mediaUrl": site_images.site_media_url(b.media_url), "link": b.link,
                 "displayPriority": b.display_priority, "isBanner": b.is_banner,
+                "isVideo": is_video_url(b.media_url),
+                "posterUrl": site_images.site_media_url(poster) if poster else "",
+                "mobileMediaUrl": site_images.site_media_url(mobile) if mobile else "",
                 "showButton": b.show_button, "buttonText": b.button_text, "buttonSize": b.button_size,
-            }
-            for b in (found[i] for i in ids if i in found)
-        ]
+            })
         return ok({"banners": banners, "sliders": []}, message=MSG_FETCHED_ONE)
 
 

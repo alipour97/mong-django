@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import shutil
 import subprocess
+import threading
 import uuid
 from pathlib import Path
 
@@ -91,7 +92,12 @@ def optimize_video(target_path: Path) -> Path:
         if target_path != output_path and target_path.exists():
             target_path.unlink(missing_ok=True)
 
-        make_video_variants(output_path, ffmpeg_bin)
+        make_video_variants(output_path, ffmpeg_bin, include_mobile=False)
+        threading.Thread(
+            target=make_mobile_video,
+            args=(output_path, ffmpeg_bin),
+            daemon=True,
+        ).start()
         return output_path
     except Exception as exc:
         temp_output.unlink(missing_ok=True)
@@ -105,9 +111,35 @@ POSTER_WIDTH, POSTER_MOBILE_WIDTH, POSTER_QUALITY = 1280, 1080, 80
 MOBILE_VIDEO_WIDTH, MOBILE_VIDEO_CRF = 960, 25
 
 
-def make_video_variants(video: Path, ffmpeg_bin: str | None = None) -> None:
+def make_mobile_video(video: Path, ffmpeg_bin: str | None = None) -> None:
+    """Builds <stem>_mobile.mp4 (smaller, muted, faststart) for mobile playback."""
+    ffmpeg_bin = ffmpeg_bin or get_ffmpeg_binary()
+    if not ffmpeg_bin or not video.exists():
+        return
+    output = video.with_name(f"{video.stem}_mobile.mp4")
+    temp = video.with_name(f"tmp_{output.name}")
+    try:
+        subprocess.run(
+            [
+                ffmpeg_bin, "-y", "-i", str(video),
+                "-vf", f"scale='min({MOBILE_VIDEO_WIDTH},iw)':-2",
+                "-c:v", "libx264", "-crf", str(MOBILE_VIDEO_CRF),
+                "-preset", "fast", "-pix_fmt", "yuv420p",
+                "-movflags", "+faststart", "-an",
+                str(temp),
+            ],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=180, check=True,
+        )
+        temp.replace(output)
+    except Exception as exc:
+        temp.unlink(missing_ok=True)
+        logger.warning("Could not generate mobile video for %s: %s", video, exc)
+
+
+def make_video_variants(video: Path, ffmpeg_bin: str | None = None, *, include_mobile: bool = True) -> None:
     """The files the site shows next to a video: <stem>_poster.webp (desktop),
-    <stem>_poster_mobile.webp and <stem>_mobile.mp4 (phones, no sound)."""
+    <stem>_poster_mobile.webp and optionally <stem>_mobile.mp4 (phones, no sound)."""
     ffmpeg_bin = ffmpeg_bin or get_ffmpeg_binary()
     if not ffmpeg_bin:
         return
@@ -122,9 +154,8 @@ def make_video_variants(video: Path, ffmpeg_bin: str | None = None) -> None:
     for width, suffix in ((POSTER_WIDTH, "_poster"), (POSTER_MOBILE_WIDTH, "_poster_mobile")):
         run(["-ss", "00:00:00.000", "-i", str(video), "-vframes", "1", "-vf", f"scale='min({width},iw)':-1",
              "-q:v", str(POSTER_QUALITY), str(video.with_name(f"{video.stem}{suffix}.webp"))], "poster", 30)
-    run(["-i", str(video), "-vf", f"scale='min({MOBILE_VIDEO_WIDTH},iw)':-2", "-c:v", "libx264",
-         "-crf", str(MOBILE_VIDEO_CRF), "-preset", "slow", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an",
-         str(video.with_name(f"{video.stem}_mobile.mp4"))], "mobile video", 180)
+    if include_mobile:
+        make_mobile_video(video, ffmpeg_bin)
 
 
 def save(uploaded) -> dict:
