@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shutil
 import subprocess
 import threading
@@ -51,39 +52,78 @@ def get_ffmpeg_binary() -> str | None:
         return None
 
 
-def optimize_video(target_path: Path, *, build_mobile: bool = False) -> Path:
+def _probe_video(ffmpeg_bin: str, video: Path) -> tuple[str, str]:
+    """Parse (codec, pix_fmt) from `ffmpeg -i` stderr (no ffprobe binary required)."""
+    try:
+        proc = subprocess.run(
+            [ffmpeg_bin, "-hide_banner", "-i", str(video)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            text=True, timeout=15,
+        )
+        text = proc.stderr or ""
+    except Exception:
+        return "", ""
+    match = re.search(r"Stream #.*Video:\s*([a-zA-Z0-9_]+)(?:[^,\n]*),\s*([a-zA-Z0-9_]+)", text)
+    if not match:
+        return "", ""
+    return match.group(1).lower(), match.group(2).lower()
+
+
+def _is_web_ready_h264(codec: str, pix_fmt: str) -> bool:
+    return codec == "h264" and pix_fmt in {"yuv420p", "yuvj420p"}
+
+
+MAX_DESKTOP_VIDEO_WIDTH = 1280
+_VIDEO_JOB_LOCK = threading.Lock()
+
+
+def optimize_video(target_path: Path, *, build_mobile: bool = False) -> tuple[Path, bool]:
     """
-    Transcode uploaded video to web-optimized MP4:
-    - H.264 codec (universal browser compatibility)
-    - CRF 23, fast preset, limited threads (protects web server CPU)
-    - FastStart: moves moov atom to byte 0 for instant playback start
-    - AAC audio (if audio track exists)
+    Prepare uploaded video for web streaming:
+    - If already H.264 + yuv420p: stream-copy remux with +faststart (~0.2s, zero CPU spike!).
+    - Otherwise (HEVC/ProRes/.mov/etc.): downscale to max 1280px wide and transcode with
+      libx264 -preset superfast -threads 1 so limited containers finish quickly.
+    Returns (output_path, ok).
     """
     ffmpeg_bin = get_ffmpeg_binary()
     if not ffmpeg_bin:
         logger.warning("ffmpeg binary not found; keeping original video: %s", target_path)
-        return target_path
+        return target_path, False
 
+    codec, pix_fmt = _probe_video(ffmpeg_bin, target_path)
     output_path = target_path.with_suffix(".mp4")
     temp_output = target_path.parent / f"tmp_{output_path.name}"
 
-    cmd = [
-        ffmpeg_bin,
-        "-y",
-        "-threads", "1",
-        "-i", str(target_path),
-        "-map", "0:v:0",
-        "-map", "0:a?",
-        "-c:v", "libx264",
-        "-crf", "23",
-        "-preset", "veryfast",
-        "-threads", "1",
-        "-pix_fmt", "yuv420p",
-        "-movflags", "+faststart",
-        "-c:a", "aac",
-        "-b:a", "96k",
-        str(temp_output),
-    ]
+    if _is_web_ready_h264(codec, pix_fmt):
+        logger.info("video probe: path=%s codec=%s pix_fmt=%s -> faststart remux", target_path, codec, pix_fmt)
+        cmd = [
+            ffmpeg_bin, "-y",
+            "-i", str(target_path),
+            "-map", "0:v:0", "-map", "0:a?",
+            "-c", "copy",
+            "-movflags", "+faststart",
+            str(temp_output),
+        ]
+        timeout = 60
+    else:
+        logger.info("video probe: path=%s codec=%s pix_fmt=%s -> transcode", target_path, codec or "unknown", pix_fmt or "unknown")
+        cmd = [
+            ffmpeg_bin, "-y",
+            "-threads", "1",
+            "-i", str(target_path),
+            "-map", "0:v:0", "-map", "0:a?",
+            "-vf", f"scale='min({MAX_DESKTOP_VIDEO_WIDTH},iw)':-2",
+            "-c:v", "libx264",
+            "-crf", "24",
+            "-preset", "superfast",
+            "-threads", "1",
+            "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart",
+            "-c:a", "aac",
+            "-b:a", "96k",
+            str(temp_output),
+        ]
+        timeout = 600
 
     try:
         subprocess.run(
@@ -91,18 +131,20 @@ def optimize_video(target_path: Path, *, build_mobile: bool = False) -> Path:
             check=True,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
-            timeout=180,
+            timeout=timeout,
         )
         temp_output.replace(output_path)
         if target_path != output_path and target_path.exists():
             target_path.unlink(missing_ok=True)
 
         make_video_variants(output_path, ffmpeg_bin, include_mobile=build_mobile)
-        return output_path
+        return output_path, True
     except Exception as exc:
         temp_output.unlink(missing_ok=True)
-        logger.exception("Failed to transcode video %s, keeping original: %s", target_path, exc)
-        return target_path
+        logger.exception("Failed to optimize video %s, keeping original: %s", target_path, exc)
+        # Still try to extract a poster from the original file so previews aren't blank.
+        make_video_variants(target_path, ffmpeg_bin, include_mobile=False)
+        return target_path, False
 
 
 # Phone screens are ~412 CSS px wide at 1.75-3x density, so the phone poster and
@@ -124,12 +166,12 @@ def make_mobile_video(video: Path, ffmpeg_bin: str | None = None) -> None:
                 ffmpeg_bin, "-y", "-threads", "1", "-i", str(video),
                 "-vf", f"scale='min({MOBILE_VIDEO_WIDTH},iw)':-2",
                 "-c:v", "libx264", "-crf", str(MOBILE_VIDEO_CRF),
-                "-preset", "veryfast", "-threads", "1", "-pix_fmt", "yuv420p",
+                "-preset", "superfast", "-threads", "1", "-pix_fmt", "yuv420p",
                 "-movflags", "+faststart", "-an",
                 str(temp),
             ],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            timeout=180, check=True,
+            timeout=600, check=True,
         )
         temp.replace(output)
     except Exception as exc:
@@ -235,7 +277,8 @@ def _process_video_job(file_media_id: int | None, target: Path, old_url: str) ->
                 )
             return
 
-        optimized = optimize_video(target, build_mobile=True)
+        with _VIDEO_JOB_LOCK:
+            optimized, ok = optimize_video(target, build_mobile=True)
         relative = optimized.relative_to(settings.MEDIA_ROOT)
         new_url = f"{settings.MEDIA_URL}{relative.as_posix()}"
         poster_path = optimized.with_name(f"{optimized.stem}_poster.webp")
@@ -259,7 +302,13 @@ def _process_video_job(file_media_id: int | None, target: Path, old_url: str) ->
                 if new_url != old_url:
                     Banner.objects.filter(media_url=old_url).update(media_url=new_url)
                     MediaAttachment.objects.filter(media_url=old_url).update(media_url=new_url)
-            write_video_status(file_media_id, "done", url=new_url, poster_url=poster_url)
+            write_video_status(
+                file_media_id,
+                "done" if ok else "failed",
+                url=new_url,
+                poster_url=poster_url,
+                error="" if ok else "بهینه‌سازی ویدیو کامل نشد؛ فایل اصلی بدون تغییر ذخیره شده است.",
+            )
         logger.info(
             "video job completed: file_media_id=%s final_url=%s poster=%s size=%s elapsed=%.1fs",
             file_media_id, new_url, bool(poster_url), new_size, time.monotonic() - started,
@@ -324,7 +373,7 @@ def save(uploaded, *, process_video_async: bool = False) -> dict:
         fmt = FileFormat.objects.filter(extension="webp").first() or fmt
 
     elif is_video and not process_video_async:
-        optimized_target = optimize_video(target, build_mobile=False)
+        optimized_target, _ = optimize_video(target, build_mobile=False)
         if optimized_target != target or ext != "mp4":
             target = optimized_target
             ext = "mp4"

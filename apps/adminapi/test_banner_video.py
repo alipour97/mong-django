@@ -97,6 +97,7 @@ class BannerVideoTests(TestCase):
 
             with override_settings(MEDIA_ROOT=tmp, MEDIA_URL="/media/"):
                 with patch("apps.adminapi.uploads.get_ffmpeg_binary", return_value="/usr/bin/ffmpeg"), \
+                     patch("apps.adminapi.uploads._probe_video", return_value=("hevc", "yuv420p")), \
                      patch("apps.adminapi.uploads.subprocess.run") as run_mock:
                     from apps.adminapi.uploads import _process_video_job, read_video_status
 
@@ -122,3 +123,25 @@ class BannerVideoTests(TestCase):
             self.assertEqual(fm.url, new_url)
             self.assertEqual(fm.size, len(b"mp4-optimized"))
             self.assertEqual(banner.media_url, new_url)
+
+    def test_already_h264_mp4_uses_fast_remux_without_reencoding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            video = Path(tmp) / "ready.mp4"
+            video.write_bytes(b"mp4-bytes")
+            with patch("apps.adminapi.uploads.get_ffmpeg_binary", return_value="/usr/bin/ffmpeg"), \
+                 patch("apps.adminapi.uploads._probe_video", return_value=("h264", "yuv420p")), \
+                 patch("apps.adminapi.uploads.subprocess.run") as run_mock, \
+                 patch("apps.adminapi.uploads.make_video_variants"):
+                from apps.adminapi.uploads import optimize_video
+
+                def fake_remux(cmd, **_kwargs):
+                    Path(cmd[-1]).write_bytes(b"mp4-faststart")
+
+                run_mock.side_effect = fake_remux
+                out, ok = optimize_video(video)
+                self.assertTrue(ok)
+                self.assertEqual(out, video)
+                cmd = run_mock.call_args_list[0].args[0]
+                self.assertIn("-c", cmd)
+                self.assertIn("copy", cmd)
+                self.assertNotIn("libx264", cmd)
