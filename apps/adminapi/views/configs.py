@@ -49,6 +49,7 @@ def _dto(m: ShippingMethod, provinces: dict, cities: dict) -> dict:
         "insuranceCost": m.insurance_cost, "taxPercentage": float(m.tax_percentage), "taxAmount": m.tax_amount,
         "variableFee": m.variable_fee, "insurancePercentage": float(m.insurance_percentage),
         "shippingMethodType": m.type.name if m.type else None, "state": not m.is_deleted, "isDefault": m.is_default,
+        "freeShippingEnabled": m.free_shipping_enabled, "freeShippingThreshold": m.free_shipping_threshold,
         "icon": _url(m.icon) if m.icon else m.icon, "sourceDependent": m.source_dependent,
         "locations": [
             {
@@ -97,10 +98,16 @@ def _save(m: ShippingMethod, d: dict, is_new: bool):
     try:
         numbers = {f: round(_number(d, k)) for f, k in (
             ("fixed_cost", "fixedCost"), ("insurance_cost", "insuranceCost"), ("tax_amount", "taxAmount"), ("variable_fee", "variableFee"),
+            ("free_shipping_threshold", "freeShippingThreshold"),
         )}
         numbers |= {f: _number(d, k) for f, k in (("tax_percentage", "taxPercentage"), ("insurance_percentage", "insurancePercentage"))}
     except (ValueError, OverflowError) as exc:
         return fail(str(exc), 400)
+    free_shipping_enabled = bool(to_bool(d.get("freeShippingEnabled")))
+    if numbers["free_shipping_threshold"] < 0:
+        return fail("حداقل مبلغ ارسال رایگان نمی‌تواند منفی باشد", 400)
+    if free_shipping_enabled and numbers["free_shipping_threshold"] <= 0:
+        return fail("حداقل مبلغ ارسال رایگان باید بیشتر از صفر باشد", 400)
     with transaction.atomic():
         m.name, m.type_id, m.description = name, type_id, d.get("description") or ""
         for f, v in numbers.items():
@@ -108,6 +115,7 @@ def _save(m: ShippingMethod, d: dict, is_new: bool):
         m.is_dynamic_pricing = bool(to_bool(d.get("isDynamicPricing")))
         m.requires_insurance = bool(to_bool(d.get("requiresInsurance")))
         m.source_dependent = bool(to_bool(d.get("sourceDependent")))
+        m.free_shipping_enabled = free_shipping_enabled
         if media:
             m.icon = media.media_url
         m.last_modified = timezone.now()

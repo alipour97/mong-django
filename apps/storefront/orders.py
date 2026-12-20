@@ -115,8 +115,22 @@ def _bundle_for(variant_ids) -> tuple[catalog.ProductBundle, dict[int, tuple[int
 # -----------------------------------------------------------------------------
 # Shipping
 # -----------------------------------------------------------------------------
-def delivery_cost(method: ShippingMethod | None) -> int:
-    return method.fixed_cost if method and method.type and method.type.include_costs else 0
+def is_free_shipping(method: ShippingMethod | None, order_amount: int | None) -> bool:
+    if not method or order_amount is None:
+        return False
+    return bool(
+        method.free_shipping_enabled
+        and method.free_shipping_threshold > 0
+        and order_amount > method.free_shipping_threshold
+    )
+
+
+def delivery_cost(method: ShippingMethod | None, order_amount: int | None = None) -> int:
+    if not method or not method.type or not method.type.include_costs:
+        return 0
+    if is_free_shipping(method, order_amount):
+        return 0
+    return method.fixed_cost
 
 
 def _single_warehouse(cart) -> bool:
@@ -139,6 +153,7 @@ def shipping_dict(m: ShippingMethod) -> dict:
         "icon": catalog.absolute_url(catalog.site_images.site_media_url(m.icon)) if m.icon else "",
         "requiresInsurance": m.requires_insurance, "shippingMethodType": m.type.key if m.type else "",
         "shippingMethodTypeId": m.type_id or 0, "isDefault": m.is_default,
+        "freeShippingEnabled": m.free_shipping_enabled, "freeShippingThreshold": m.free_shipping_threshold,
         "locations": [{"provinceId": loc.province_id, "cityId": loc.city_id} for loc in m.locations.filter(is_deleted=False)] or None,
     }
 
@@ -266,7 +281,7 @@ class AddView(CustomerView):
 
         amount = sum(int(ln.price * ln.qty) for ln in lines)
         after = sum(int(ln.price_after_reduction * ln.qty) for ln in lines)
-        delivery = delivery_cost(method)
+        delivery = delivery_cost(method, after)
         try:
             voucher = _voucher(gift_number, serial, customer, amount, after, delivery, getattr(existing_pre, "pk", None))
         except Refused as exc:

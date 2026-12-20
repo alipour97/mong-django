@@ -344,12 +344,14 @@ class ShippingMethodLocationInline(admin.TabularInline):
 @admin.register(m.ShippingMethod)
 class ShippingMethodAdmin(LegacyAdmin):
     list_display = ("id", "name", "type", "fixed_cost", "variable_fee", "is_dynamic_pricing",
+                    "free_shipping_enabled", "free_shipping_threshold",
                     "requires_insurance", "tax_percentage", "icon_image")
-    list_filter = ("type", "is_dynamic_pricing", "requires_insurance")
+    list_filter = ("type", "is_dynamic_pricing", "free_shipping_enabled", "requires_insurance")
     search_fields = ("name", "description")
     fieldsets = (
         (None, {"fields": ("name", "type", "description", "icon")}),
-        ("هزینه", {"fields": (("fixed_cost", "variable_fee", "is_dynamic_pricing"), "source_dependent")}),
+        ("هزینه", {"fields": (("fixed_cost", "variable_fee", "is_dynamic_pricing"), "source_dependent",
+                              ("free_shipping_enabled", "free_shipping_threshold"))}),
         ("بیمه و مالیات", {"fields": (("requires_insurance", "insurance_cost", "insurance_percentage"),
                                       ("tax_percentage", "tax_amount"))}),
         (None, {"fields": ("is_deleted",)}),

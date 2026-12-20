@@ -388,7 +388,7 @@ class CreateManualInvoiceView(AdminView):
 
         amount = sum(int(ln.price * ln.qty) for ln in lines)
         after = sum(int(ln.price_after_reduction * ln.qty) for ln in lines)
-        delivery = delivery_cost(method)
+        delivery = delivery_cost(method, after)
 
         inv = Invoice.objects.create(
             customer=customer,

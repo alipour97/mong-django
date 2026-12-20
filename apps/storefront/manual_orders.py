@@ -318,7 +318,7 @@ def _recompute_totals(inv: Invoice) -> None:
     lines = list(inv.lines.all())
     amount = sum(int(ln.price * ln.qty) for ln in lines)
     after = sum(int(ln.price_after_reduction * ln.qty) for ln in lines)
-    delivery = delivery_cost(inv.shipping_method)
+    delivery = delivery_cost(inv.shipping_method, after)
     inv.amount = amount
     inv.reduction_amount = amount - after
     inv.delivery_amount = delivery

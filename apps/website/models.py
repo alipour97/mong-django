@@ -902,6 +902,8 @@ class ShippingMethod(LegacyMixin):
     tax_amount = models.BigIntegerField(default=0)
     source_dependent = models.BooleanField(default=False)
     is_default = models.BooleanField(_("پیش‌فرض"), default=False)  # picked for the customer in the basket
+    free_shipping_enabled = models.BooleanField(_("ارسال رایگان بالای مبلغ مشخص"), default=False)
+    free_shipping_threshold = models.BigIntegerField(_("حداقل مبلغ ارسال رایگان (ریال)"), default=0)
 
     class Meta:
         verbose_name = _("روش ارسال")
