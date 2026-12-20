@@ -145,3 +145,30 @@ class BannerVideoTests(TestCase):
                 self.assertIn("-c", cmd)
                 self.assertIn("copy", cmd)
                 self.assertNotIn("libx264", cmd)
+
+    def test_media_route_serves_video_with_range_and_poster_when_debug_false(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            media_dir = Path(tmp) / "uploads" / "2026" / "12"
+            media_dir.mkdir(parents=True)
+            (media_dir / "clip.mp4").write_bytes(b"0123456789abcdef")
+            (media_dir / "clip_poster.webp").write_bytes(b"RIFFwebp")
+
+            with override_settings(DEBUG=False, MEDIA_ROOT=tmp, MEDIA_URL="/media/"):
+                whole = self.anon.get("/media/uploads/2026/12/clip.mp4")
+                self.assertEqual(whole.status_code, 200)
+                self.assertEqual(whole.content, b"0123456789abcdef")
+                self.assertEqual(whole["Accept-Ranges"], "bytes")
+
+                partial = self.anon.get("/media/uploads/2026/12/clip.mp4", HTTP_RANGE="bytes=0-3")
+                self.assertEqual(partial.status_code, 206)
+                self.assertEqual(partial.content, b"0123")
+                self.assertEqual(partial["Content-Range"], "bytes 0-3/16")
+
+                poster = self.anon.get("/media/uploads/2026/12/clip_poster.webp")
+                self.assertEqual(poster.status_code, 200)
+
+                traversal = self.anon.get("/media/../../etc/passwd")
+                self.assertEqual(traversal.status_code, 404)
+
+                hidden = self.anon.get("/media/uploads/.status/123.json")
+                self.assertEqual(hidden.status_code, 404)
