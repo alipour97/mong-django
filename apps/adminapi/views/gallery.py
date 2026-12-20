@@ -26,6 +26,7 @@ from django.utils import timezone
 
 from apps.storefront import catalog
 from apps.website import images as site_images
+from apps.website.media import is_video_url
 from apps.website.models import FileFormat, FileMedia, FileMediaTag, FileTag, MediaAttachment
 
 from .. import products as index
@@ -52,8 +53,10 @@ def _url(file_url: str) -> str:
 
 def _dto(f: FileMedia, formats: dict[int, FileFormat], tags: dict[int, list[dict]]) -> dict:
     fmt = formats.get(f.format_id)
+    ext = fmt.extension if fmt else ""
+    is_video = bool(fmt and fmt.type.lower() == "video") or is_video_url(f.url)
     return {
-        "id": f.id, "fileName": f.file_name, "url": _url(f.url), "format": fmt.extension if fmt else "",
+        "id": f.id, "fileName": f.file_name, "url": _url(f.url), "format": ext, "isVideo": is_video,
         "favorite": f.favorite, "used": f.used, "alternative": f.alternative, "tooltipTitle": f.tooltip_title,
         "tags": tags.get(f.id, []),
     }
@@ -101,7 +104,11 @@ class UploadView(AdminView):
             f = uploads.save_media(uploaded, request.get_host())
         except uploads.UploadError as exc:
             return fail(str(exc), 400)
-        return ok({"result": {"id": f.id, "url": _url(f.url)}})
+        fmt = FileFormat.objects.filter(id=f.format_id).first()
+        is_video = bool(fmt and fmt.type.lower() == "video") or is_video_url(f.url)
+        return ok({"result": {
+            "id": f.id, "url": _url(f.url), "format": fmt.extension if fmt else "", "isVideo": is_video,
+        }})
 
 
 class FilteredView(AdminView):
