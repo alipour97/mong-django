@@ -16,13 +16,14 @@ The rules below were worked out against the shop's own API, row by row:
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from django.conf import settings
 from django.utils import timezone
 
 from apps.legacy.db import fetch_all
+from apps.site_settings import value as site_value
 from apps.smsir import normalize_mobile
 from apps.storefront.catalog import norm
 from apps.website import slugs
@@ -239,16 +240,18 @@ def read() -> store.Read:
 
 def sold_by_barcode() -> dict[str, float]:
     """
-    Net units sold of each barcode in every branch, over all the sales software's history: its point-of-sale
-    transactions (online sales become one too), returns counted negative. Status 2 is a finished sale.
+    Net units sold of each barcode in every branch over the last BEST_SELLER_DAYS in the sales software:
+    its point-of-sale transactions (online sales become one too), returns counted negative.
+    Status 2 is a finished sale.
     """
     db = settings.DADEHFA_SALES_DB
+    since = datetime.combine(timezone.localdate() - timedelta(days=site_value("general", "BEST_SELLER_DAYS")), time.min)
     rows = fetch_all(f"""
         SELECT i.BarCode AS barcode, SUM(i.K_Amount) AS qty
         FROM [{db}].dbo.tblPosTransactionsItems i
         JOIN [{db}].dbo.tblPosTransactions t ON t.tblPosTransactions_ID = i.Transactions_ID
-        WHERE i.IsDeleted = 0 AND t.IsDeleted = 0 AND t.Status = 2
-        GROUP BY i.BarCode""")
+        WHERE i.IsDeleted = 0 AND t.IsDeleted = 0 AND t.Status = 2 AND t.[Date] >= :since
+        GROUP BY i.BarCode""", {"since": since})
     return {_text(r["barcode"]): float(r["qty"] or 0) for r in rows if r["barcode"]}
 
 

@@ -40,8 +40,8 @@ def _result(section, overrides):
             group(("ERP_CONNECTOR", "ERP_WRITES_ENABLED", "DADEHFA_CARD_TRANSFER_BANK_ID",
                    "DADEHFA_STOREFRONT_WAREHOUSE_IDS"), "نرم‌افزار فروش"),
             group((key for key in fields if key.startswith("SAMIAN_")), "اتصال سامیان"),
-            group(("STOREFRONT_BRAND_IDS", "STOREFRONT_STOCK_WAREHOUSE_IDS", "BEST_SELLER_DAYS",
-                   "VOUCHER_HOLD_MINUTES"), "فروشگاه"),
+            group(("STOREFRONT_BRAND_IDS", "STOREFRONT_STOCK_WAREHOUSE_IDS", "BEST_SELLER_SOURCE",
+                   "BEST_SELLER_DAYS", "VOUCHER_HOLD_MINUTES"), "فروشگاه"),
             group((key for key in fields if key.startswith("LEBAZAI_")), "اتصال LEBAZAI"),
         ]
     if section == "snapp":

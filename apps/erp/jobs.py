@@ -81,9 +81,38 @@ def _lebazai(log) -> list[str]:
     return lines
 
 
+def _site_sold() -> dict[int, float]:
+    """Site product id -> units sold in the online shop's paid orders over the last BEST_SELLER_DAYS."""
+    from datetime import datetime, time
+
+    from django.db.models import Sum
+
+    from apps.site_settings import value as site_value
+    from apps.website.models import Invoice, InvoiceLine
+
+    since_date = timezone.localdate() - timedelta(days=site_value("general", "BEST_SELLER_DAYS"))
+    since = timezone.make_aware(datetime.combine(since_date, time.min))
+    return {
+        pid: float(qty or 0)
+        for pid, qty in (
+            InvoiceLine.objects.filter(
+                invoice__state=Invoice.State.SUCCESSFUL,
+                invoice__is_deleted=False,
+                invoice__is_test=False,
+                invoice__created__gte=since,
+                product_id__isnull=False,
+            )
+            .values("product_id")
+            .annotate(qty=Sum("qty"))
+            .values_list("product_id", "qty")
+        )
+    }
+
+
 def _sales(log) -> list[str]:
     from io import StringIO
 
+    from apps.site_settings import value as site_value
     from apps.storefront import catalog
     from apps.website.models import Product
 
@@ -91,14 +120,15 @@ def _sales(log) -> list[str]:
 
     connector = get_connector()
     lines = []
-    sold = connector.sold()
+    source = site_value("general", "BEST_SELLER_SOURCE")
+    sold = _site_sold() if source == "site" else connector.sold()
     if sold is not None:
         changed = [Product(id=pid, sold=sold.get(pid, 0.0))
                    for pid, held in Product.objects.values_list("id", "sold") if held != sold.get(pid, 0.0)]
         Product.objects.bulk_update(changed, ["sold"], batch_size=2000)
         catalog.clear_caches()
         lines.append(f"فروش {len(changed)} کالا به‌روز شد ({sum(1 for n in sold.values() if n > 0)} کالا فروش دارند)")
-        log(f"sales: {len(changed)} products changed")
+        log(f"sales ({source}): {len(changed)} products changed")
     if connector.name == "dadehfa":  # the old site still sells; its new orders join the panel's numbers
         from .management.commands.import_dadehfa_orders import Command as ImportOrders
 

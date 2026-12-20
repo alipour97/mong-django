@@ -66,15 +66,17 @@ def _list_prices(sp_pks) -> dict[int, int]:
     return prices
 
 
-def _product(pid: int, sp: SamianProduct, final, sold: float) -> dict:
+def _product(pid: int, sp: SamianProduct, final, sold: float | None) -> dict:
     row = {
-        "id": pid, "erp_id": sp.samian_id, "on_sale": True, "name_en": sp.name_en or "", "sold": sold,
+        "id": pid, "erp_id": sp.samian_id, "on_sale": True, "name_en": sp.name_en or "",
         "attributes": specs.clean({specs.MATERIAL: sp.material, specs.SEASON: specs.season(sp.season),
                                    specs.FIT: specs.fit(sp.fit), specs.LENGTH: specs.length(sp.height),
                                    specs.STYLE: specs.style(sp.style)}),
         "size_guide_key": site_images.samian_key(sp.samian_id, sp.size_help_path) if sp.size_help_path else "",
         "price": 0, "reduction": Decimal(0), "sale_price": 0,
     }
+    if sold is not None:
+        row["sold"] = sold
     base = sp.sale_price
     if base:
         row["price"], row["sale_price"] = int(base), int(base)
@@ -124,8 +126,12 @@ class SamianConnector(Connector):
         sps = {sp.samian_id: sp for sp in SamianProduct.objects.filter(samian_id__in=links.values())}
         linked = {pid: sps[sid] for pid, sid in links.items() if sid in sps}
         prices = _list_prices([sp.pk for sp in linked.values()])
-        sold = sold_by_product()
-        read.products = [_product(pid, sp, prices.get(sp.pk), sold.get(sp.pk, 0.0)) for pid, sp in linked.items()]
+        use_site_sold = site_value("general", "BEST_SELLER_SOURCE") == "site"
+        sold = None if use_site_sold else sold_by_product()
+        read.products = [
+            _product(pid, sp, prices.get(sp.pk), None if sold is None else sold.get(sp.pk, 0.0))
+            for pid, sp in linked.items()
+        ]
 
         pid_by_pk = {sp.pk: pid for pid, sp in linked.items()}
         colors = {c.samian_id: c for c in SamianColor.objects.all()}

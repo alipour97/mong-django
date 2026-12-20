@@ -57,6 +57,9 @@ class SiteSettingsTests(TestCase):
         self.assertEqual(get_connector().name, "dadehfa")
         self.assertEqual(self.save("general", {"ERP_CONNECTOR": "samian"}).status_code, 200)
         self.assertEqual(get_connector().name, "samian")
+        self.assertEqual(self.save("general", {"BEST_SELLER_SOURCE": "site"}).status_code, 200)
+        self.assertEqual(self.stored("general", "BEST_SELLER_SOURCE"), "site")
+        self.assertEqual(self.save("general", {"BEST_SELLER_SOURCE": "invalid"}).status_code, 400)
         self.assertEqual(self.save("general", {"DATABASE_URL": "invalid"}).status_code, 400)
         self.assertEqual(self.save("general", {"SAMIAN_BASE_URL": "http://192.0.2.5:8086"}).status_code, 400)
 

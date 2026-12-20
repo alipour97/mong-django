@@ -1568,7 +1568,35 @@ class SyncJobTests(TestCase):
         rows = [{"barcode": "A", "qty": Decimal(3)}, {"barcode": "B", "qty": Decimal(-1)}, {"barcode": "Z", "qty": Decimal(7)}]
         with mock.patch("apps.erp.dadehfa.fetch_all", return_value=rows) as fetch:
             self.assertEqual(DadehfaConnector().sold(), {1: 2.0})
-        self.assertIn("[PTCERPNew].dbo.tblPosTransactionsItems", fetch.call_args[0][0])
+        sql = fetch.call_args[0][0]
+        params = fetch.call_args[0][1]
+        self.assertIn("[PTCERPNew].dbo.tblPosTransactionsItems", sql)
+        self.assertIn("t.[Date] >= :since", sql)
+        self.assertEqual(params["since"].date(), timezone.localdate() - timedelta(days=90))
+
+    def test_sales_uses_online_orders_within_best_seller_days_when_source_is_site(self):
+        from apps.adminapi.models import SiteSettings
+        from apps.website.models import Customer, InvoiceLine
+        SiteSettings.objects.create(pk="general", values={"BEST_SELLER_SOURCE": "site", "BEST_SELLER_DAYS": 90})
+        customer = Customer.objects.create(cellphone="09120000099")
+        now = timezone.now()
+        # Recent paid order -> counts
+        recent = Invoice.objects.create(customer=customer, state=Invoice.State.SUCCESSFUL)
+        InvoiceLine.objects.create(invoice=recent, product_id=1, variant_id=1, qty=4, price=1)
+        # Old paid order (> 90 days) -> excluded
+        old = Invoice.objects.create(customer=customer, state=Invoice.State.SUCCESSFUL)
+        Invoice.objects.filter(pk=old.pk).update(created=now - timedelta(days=120))
+        InvoiceLine.objects.create(invoice=old, product_id=2, variant_id=2, qty=10, price=1)
+        # Test order -> excluded
+        test_inv = Invoice.objects.create(customer=customer, state=Invoice.State.SUCCESSFUL, is_test=True)
+        InvoiceLine.objects.create(invoice=test_inv, product_id=2, variant_id=2, qty=7, price=1)
+        # Cancelled order -> excluded
+        cancelled = Invoice.objects.create(customer=customer, state=Invoice.State.CANCELLED)
+        InvoiceLine.objects.create(invoice=cancelled, product_id=2, variant_id=2, qty=5, price=1)
+        connector = SimpleNamespace(name="other", sold=mock.Mock(side_effect=AssertionError("should not read ERP")))
+        with mock.patch("apps.erp.connector.get_connector", return_value=connector):
+            call_command("sync_sales", stdout=io.StringIO())
+        self.assertEqual(dict(Product.objects.values_list("id", "sold")), {1: 4.0, 2: 0.0})
 
     def test_a_late_or_failed_job_is_yellow_or_red_and_a_manual_run_counts(self):
         from . import jobs
