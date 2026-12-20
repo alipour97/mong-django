@@ -65,10 +65,10 @@ class BannerVideoTests(TestCase):
                 self.assertTrue(web_banner["posterUrl"].endswith("/media/uploads/2026/12/clip_poster.webp"))
                 self.assertTrue(web_banner["mobileMediaUrl"].endswith("/media/uploads/2026/12/clip_mobile.mp4"))
 
-    def test_upload_endpoint_returns_is_video_and_format(self):
+    def test_upload_endpoint_returns_immediately_and_queues_video_job(self):
         with tempfile.TemporaryDirectory() as tmp:
             with override_settings(MEDIA_ROOT=tmp, MEDIA_URL="/media/"):
-                with patch("apps.adminapi.uploads.optimize_video", side_effect=lambda p: p):
+                with patch("apps.adminapi.uploads.queue_video_processing") as queue_mock:
                     uploaded = SimpleUploadedFile("hero.mp4", b"fake-mp4-bytes", content_type="video/mp4")
                     res = self.admin_client.post(
                         "/api/admin/v1/FileMedia/UploadFile", {"file": uploaded}, format="multipart"
@@ -78,22 +78,36 @@ class BannerVideoTests(TestCase):
                 self.assertTrue(data["isVideo"])
                 self.assertEqual(data["format"], "mp4")
                 self.assertTrue(FileMedia.objects.filter(pk=data["id"]).exists())
+                queue_mock.assert_called_once()
 
-    def test_optimize_video_runs_mobile_variant_in_background_thread(self):
+    def test_background_video_job_updates_media_and_banner_urls(self):
         with tempfile.TemporaryDirectory() as tmp:
-            video = Path(tmp) / "sample.mov"
-            video.write_bytes(b"mov")
-            with patch("apps.adminapi.uploads.get_ffmpeg_binary", return_value="/usr/bin/ffmpeg"), \
-                 patch("apps.adminapi.uploads.subprocess.run") as run_mock, \
-                 patch("apps.adminapi.uploads.threading.Thread") as thread_mock:
-                from apps.adminapi.uploads import optimize_video
+            video = Path(tmp) / "uploads" / "2026" / "12" / "sample.mov"
+            video.parent.mkdir(parents=True)
+            video.write_bytes(b"mov-bytes")
+            old_url = "/media/uploads/2026/12/sample.mov"
+            new_url = "/media/uploads/2026/12/sample.mp4"
+            fm = FileMedia.objects.create(file_name="sample.mov", url=old_url, format_id=self.mp4_fmt.id, size=9)
+            banner = Banner.objects.create(media_url=old_url, link="/", is_active=True, is_banner=True)
 
-                def create_tmp(cmd, **_kwargs):
-                    Path(cmd[-1]).write_bytes(b"mp4")
+            with override_settings(MEDIA_ROOT=tmp, MEDIA_URL="/media/"):
+                with patch("apps.adminapi.uploads.get_ffmpeg_binary", return_value="/usr/bin/ffmpeg"), \
+                     patch("apps.adminapi.uploads.subprocess.run") as run_mock:
+                    from apps.adminapi.uploads import _process_video_job
 
-                run_mock.side_effect = create_tmp
-                out = optimize_video(video)
-                self.assertEqual(out.suffix, ".mp4")
-                self.assertTrue(out.exists())
-                thread_mock.assert_called_once()
-                thread_mock.return_value.start.assert_called_once()
+                    def fake_ffmpeg(cmd, **_kwargs):
+                        Path(cmd[-1]).write_bytes(b"mp4-optimized")
+
+                    run_mock.side_effect = fake_ffmpeg
+                    _process_video_job(fm.pk, video, old_url)
+
+                    # Verify ffmpeg was limited to 1 thread so web server stays responsive
+                    first_cmd = run_mock.call_args_list[0].args[0]
+                    self.assertIn("-threads", first_cmd)
+                    self.assertIn("1", first_cmd)
+
+            fm.refresh_from_db()
+            banner.refresh_from_db()
+            self.assertEqual(fm.url, new_url)
+            self.assertEqual(fm.size, len(b"mp4-optimized"))
+            self.assertEqual(banner.media_url, new_url)

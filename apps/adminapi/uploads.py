@@ -17,14 +17,16 @@ import logging
 import shutil
 import subprocess
 import threading
+import time
 import uuid
 from pathlib import Path
 
 from django.conf import settings
+from django.db import close_old_connections, transaction
 from django.utils import timezone
 
 from apps.website import images
-from apps.website.models import FileFormat, FileMedia
+from apps.website.models import Banner, FileFormat, FileMedia, MediaAttachment
 
 logger = logging.getLogger(__name__)
 
@@ -48,11 +50,11 @@ def get_ffmpeg_binary() -> str | None:
         return None
 
 
-def optimize_video(target_path: Path) -> Path:
+def optimize_video(target_path: Path, *, build_mobile: bool = False) -> Path:
     """
     Transcode uploaded video to web-optimized MP4:
     - H.264 codec (universal browser compatibility)
-    - CRF 23, fast preset (great quality / small file size)
+    - CRF 23, fast preset, limited threads (protects web server CPU)
     - FastStart: moves moov atom to byte 0 for instant playback start
     - AAC audio (if audio track exists)
     """
@@ -67,12 +69,14 @@ def optimize_video(target_path: Path) -> Path:
     cmd = [
         ffmpeg_bin,
         "-y",
+        "-threads", "1",
         "-i", str(target_path),
         "-map", "0:v:0",
         "-map", "0:a?",
         "-c:v", "libx264",
         "-crf", "23",
-        "-preset", "fast",
+        "-preset", "veryfast",
+        "-threads", "1",
         "-pix_fmt", "yuv420p",
         "-movflags", "+faststart",
         "-c:a", "aac",
@@ -92,12 +96,7 @@ def optimize_video(target_path: Path) -> Path:
         if target_path != output_path and target_path.exists():
             target_path.unlink(missing_ok=True)
 
-        make_video_variants(output_path, ffmpeg_bin, include_mobile=False)
-        threading.Thread(
-            target=make_mobile_video,
-            args=(output_path, ffmpeg_bin),
-            daemon=True,
-        ).start()
+        make_video_variants(output_path, ffmpeg_bin, include_mobile=build_mobile)
         return output_path
     except Exception as exc:
         temp_output.unlink(missing_ok=True)
@@ -121,10 +120,10 @@ def make_mobile_video(video: Path, ffmpeg_bin: str | None = None) -> None:
     try:
         subprocess.run(
             [
-                ffmpeg_bin, "-y", "-i", str(video),
+                ffmpeg_bin, "-y", "-threads", "1", "-i", str(video),
                 "-vf", f"scale='min({MOBILE_VIDEO_WIDTH},iw)':-2",
                 "-c:v", "libx264", "-crf", str(MOBILE_VIDEO_CRF),
-                "-preset", "fast", "-pix_fmt", "yuv420p",
+                "-preset", "veryfast", "-threads", "1", "-pix_fmt", "yuv420p",
                 "-movflags", "+faststart", "-an",
                 str(temp),
             ],
@@ -146,7 +145,7 @@ def make_video_variants(video: Path, ffmpeg_bin: str | None = None, *, include_m
 
     def run(args: list[str], what: str, timeout: int) -> None:
         try:
-            subprocess.run([ffmpeg_bin, "-y", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            subprocess.run([ffmpeg_bin, "-y", "-threads", "1", *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            timeout=timeout, check=True)
         except Exception as exc:
             logger.warning("Could not generate %s for %s: %s", what, video, exc)
@@ -158,26 +157,74 @@ def make_video_variants(video: Path, ffmpeg_bin: str | None = None, *, include_m
         make_mobile_video(video, ffmpeg_bin)
 
 
-def save(uploaded) -> dict:
-    """Store an UploadedFile. -> {url (a relative path), format_id, width, height, size, local_path}"""
+def _process_video_job(file_media_id: int | None, target: Path, old_url: str) -> None:
+    """Runs transcode, posters and mobile variant outside the HTTP request."""
+    started = time.monotonic()
+    logger.info("video job started: file_media_id=%s path=%s", file_media_id, target)
+    try:
+        close_old_connections()
+        optimized = optimize_video(target, build_mobile=True)
+        relative = optimized.relative_to(settings.MEDIA_ROOT)
+        new_url = f"{settings.MEDIA_URL}{relative.as_posix()}"
+        new_size = optimized.stat().st_size if optimized.exists() else None
+        if file_media_id is not None:
+            with transaction.atomic():
+                updates = {}
+                if new_size is not None:
+                    updates["size"] = new_size
+                if new_url != old_url:
+                    updates["url"] = new_url
+                    mp4_fmt = FileFormat.objects.filter(extension="mp4", is_deleted=False).first()
+                    if mp4_fmt:
+                        updates["format_id"] = mp4_fmt.id
+                if updates:
+                    FileMedia.objects.filter(pk=file_media_id).update(**updates)
+                if new_url != old_url:
+                    Banner.objects.filter(media_url=old_url).update(media_url=new_url)
+                    MediaAttachment.objects.filter(media_url=old_url).update(media_url=new_url)
+        logger.info(
+            "video job completed: file_media_id=%s final_url=%s size=%s elapsed=%.1fs",
+            file_media_id, new_url, new_size, time.monotonic() - started,
+        )
+    except Exception:
+        logger.exception("video job failed: file_media_id=%s path=%s", file_media_id, target)
+    finally:
+        close_old_connections()
+
+
+def queue_video_processing(file_media_id: int | None, target: Path, old_url: str) -> None:
+    threading.Thread(
+        target=_process_video_job,
+        args=(file_media_id, target, old_url),
+        daemon=True,
+    ).start()
+
+
+def save(uploaded, *, process_video_async: bool = False) -> dict:
+    """Store an UploadedFile. -> {url (a relative path), format_id, width, height, size, local_path, is_video, abs_path}"""
+    started = time.monotonic()
     ext = Path(uploaded.name or "").suffix.lower().lstrip(".")
     fmt = FileFormat.objects.filter(extension=ext, is_deleted=False).first()
     if fmt is None:
         raise UploadError("فرمت فایل مورد نظر معتبر نیست")
-    data = uploaded.read()
+    logger.info("upload started: name=%s ext=%s size=%s", uploaded.name, ext, getattr(uploaded, "size", None))
     file_id = uuid.uuid4().hex
     now = timezone.localtime()
     relative = Path("uploads") / f"{now:%Y}" / f"{now:%m}" / f"{file_id}.{ext}"
     target = Path(settings.MEDIA_ROOT) / relative
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(data)
+    with target.open("wb") as out:
+        for chunk in uploaded.chunks():
+            out.write(chunk)
 
     width = height = None
     url = f"{settings.MEDIA_URL}{relative.as_posix()}"
+    is_video = ext in CONVERT_VIDEOS
 
     if ext in CONVERT_IMAGES:
         from PIL import Image
 
+        data = target.read_bytes()
         try:
             import io
 
@@ -191,16 +238,19 @@ def save(uploaded) -> dict:
         url = images.relative_url(key)
         fmt = FileFormat.objects.filter(extension="webp").first() or fmt
 
-    elif ext in CONVERT_VIDEOS:
-        optimized_target = optimize_video(target)
+    elif is_video and not process_video_async:
+        optimized_target = optimize_video(target, build_mobile=False)
         if optimized_target != target or ext != "mp4":
             target = optimized_target
             ext = "mp4"
             relative = target.relative_to(settings.MEDIA_ROOT)
             url = f"{settings.MEDIA_URL}{relative.as_posix()}"
             fmt = FileFormat.objects.filter(extension="mp4").first() or fmt
+        threading.Thread(target=make_mobile_video, args=(target,), daemon=True).start()
 
-    file_size = target.stat().st_size if target.exists() else len(data)
+    file_size = target.stat().st_size if target.exists() else 0
+    logger.info("upload saved: path=%s size=%s is_video=%s async=%s elapsed=%.2fs",
+                relative, file_size, is_video, process_video_async, time.monotonic() - started)
     return {
         "url": url,
         "format_id": fmt.id,
@@ -208,16 +258,20 @@ def save(uploaded) -> dict:
         "height": height,
         "size": file_size,
         "local_path": str(relative),
+        "is_video": is_video,
+        "abs_path": target,
     }
 
 
-
 def save_media(uploaded, domain: str, alternative: str = "") -> FileMedia:
-    """Store an UploadedFile and add it to the gallery."""
-    saved = save(uploaded)
+    """Store an UploadedFile and add it to the gallery. Videos transcode in the background."""
+    saved = save(uploaded, process_video_async=True)
     now = timezone.now()
-    return FileMedia.objects.create(
+    media = FileMedia.objects.create(
         file_name=uploaded.name, url=saved["url"], format_id=saved["format_id"], upload_time=now,
         size=saved["size"], width=saved["width"], height=saved["height"], domain=domain,
         alternative=alternative, created=now,
     )
+    if saved["is_video"]:
+        queue_video_processing(media.pk, saved["abs_path"], saved["url"])
+    return media
