@@ -16,6 +16,7 @@ from __future__ import annotations
 from django.utils import timezone
 
 from apps.storefront import catalog
+from apps.top_banner import load_top_banner, save_top_banner
 from apps.website import images as site_images
 from apps.website.media import is_video_url, video_poster_url
 from apps.website.models import Banner, FileMedia
@@ -128,3 +129,15 @@ class ToggleView(AdminView):
         b.last_modified = timezone.now()
         b.save(update_fields=["is_active", "last_modified"])
         return ok({"result": True})
+
+
+class TopBannerView(AdminView):
+    def get(self, request):
+        return ok({"result": load_top_banner()})
+
+    def post(self, request):
+        try:
+            saved = save_top_banner(request.data)
+        except ValueError as exc:
+            return fail(str(exc), 400)
+        return ok({"result": saved}, "تنظیمات تاپ بنر ذخیره شد.")

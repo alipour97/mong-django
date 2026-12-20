@@ -71,6 +71,8 @@ urlpatterns = [
     path("Banner/AddOrUpdateBanner", banners.SaveView.as_view()),
     path("Banner/DeleteBanner", banners.DeleteView.as_view()),
     path("Banner/ToggleBannerActivation", banners.ToggleView.as_view()),
+    path("Banner/GetTopBanner", banners.TopBannerView.as_view()),
+    path("Banner/UpdateTopBanner", banners.TopBannerView.as_view()),
 
     path("Collection", collections.CreateView.as_view()),
     path("Collection/All", collections.AllView.as_view()),

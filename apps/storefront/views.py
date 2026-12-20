@@ -75,6 +75,15 @@ class AnalyticsSettingsView(PublicView):
         return response
 
 
+class TopBannerView(PublicView):
+    def get(self, request):
+        from apps.top_banner import load_top_banner
+
+        response = ok({"result": load_top_banner()})
+        response["Cache-Control"] = "no-store"
+        return response
+
+
 class PrimaryConfigGetConfigView(PublicView):
     """
     GET  PrimaryConfig/GetConfig/<key> -> {"id", "key", "value": <parsed JSON>}

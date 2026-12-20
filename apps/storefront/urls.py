@@ -22,6 +22,7 @@ urlpatterns = [
     path("CompanyInfo/GetCompanyInfo", v.CompanyInfoView.as_view()),
     path("Setting/GetDefaultTheme", v.SettingGetDefaultThemeView.as_view()),
     path("Setting/GetAnalytics", v.AnalyticsSettingsView.as_view()),
+    path("Setting/GetTopBanner", v.TopBannerView.as_view()),
     path("SortCriteria/GetAll", v.SortCriteriaGetAllView.as_view()),
 
     # Customer sign-in and account
