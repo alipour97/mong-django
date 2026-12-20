@@ -304,3 +304,59 @@ class ManualInvoiceModuleTests(TestCase):
         self.assertEqual(add.data["statusCode"], 200, add.data)
         self.assertEqual(add.data["result"]["data"]["id"], result["invoiceId"])
         self.assertEqual(add.data["result"]["data"]["payableAmount"], 4_100_000)
+
+    def test_manual_invoice_ignores_min_qty_safety_stock(self):
+        SiteSetting.objects.filter(id=1).update(min_qty=1)
+        VariantStock.objects.filter(variant=self.variant).update(qty=Decimal("1"))
+
+        # Admin search shows qty=1 (not 0)
+        res = self.admin_client.get("/api/admin/v1/Invoice/Manual/SearchProducts", {"q": "2383051151"})
+        self.assertEqual(res.status_code, 200)
+        size = res.data["data"]["result"][0]["colors"][0]["sizes"][0]
+        self.assertEqual(size["qty"], 1.0)
+        self.assertEqual(size["realQty"], 1.0)
+
+        # Admin can create manual invoice for qty=1
+        result = self._create_manual(items=[{"productVariantId": self.variant.id, "qty": 1}])
+
+        # ManualOrder detail shows no stock issue
+        detail = self.anon.get(f"/api/v1/ManualOrder/{result['code']}")
+        self.assertEqual(detail.status_code, 200)
+        self.assertFalse(detail.data["result"]["data"]["hasStockIssue"])
+        self.assertEqual(detail.data["result"]["data"]["items"][0]["availableQty"], 1.0)
+
+        # Customer auto-login into /basket sees productQty=1 and Invoice/Add accepts qty=1
+        sess = self.anon.post(f"/api/v1/ManualOrder/{result['code']}/Session")
+        self.assertEqual(sess.status_code, 200)
+        token = sess.data["result"]["data"]["token"]
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+
+        pre = client.get("/api/v1/Invoice/GetLastPreInvoice")
+        self.assertEqual(pre.data["statusCode"], 200)
+        self.assertEqual(pre.data["result"]["data"]["invoiceDetails"][0]["productQty"], 1.0)
+
+        customer = Customer.objects.get(cellphone="09123456789")
+        customer.first_name = "زهرا"
+        customer.last_name = "محمدی"
+        customer.save(update_fields=["first_name", "last_name"])
+        CustomerAddress.objects.create(
+            customer=customer, province=self.province, city=self.city,
+            address="تهران، خیابان آزادی", is_default=True, created=timezone.now(),
+        )
+        add = client.post(
+            "/api/v1/Invoice/Add",
+            {
+                "productVariants": [{"productVariantId": self.variant.id, "qty": 1, "name": self.product.title}],
+                "ShippingMethodId": self.shipping.id,
+            },
+            format="json",
+        )
+        self.assertEqual(add.data["statusCode"], 200, add.data)
+        self.assertEqual(add.data["result"]["data"]["failedItems"], {})
+
+        # Regular storefront listing still enforces min_qty=1
+        from apps.storefront import catalog
+        regular_bundle = catalog.ProductBundle.load([self.product.id])
+        regular_bundle.only_media = False
+        self.assertEqual(regular_bundle.variant_stock(self.product.id, regular_bundle.variants[self.product.id][0]), 0.0)

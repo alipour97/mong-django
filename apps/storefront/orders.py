@@ -231,6 +231,7 @@ class AddView(CustomerView):
                 with_images=True,
             )
             bundle.only_media = False
+            bundle.min_qty = 0.0
             found = {
                 v.id: (pid, v)
                 for pid in bundle.products
@@ -394,6 +395,7 @@ def _lines(inv: Invoice, bundle=None) -> list[dict]:
         bundle = catalog.ProductBundle.load(ln.product_id for ln in rows)
         if inv.is_manual:
             bundle.only_media = False
+            bundle.min_qty = 0.0
     stock = {}
     for pid in {ln.product_id for ln in rows} & bundle.products.keys():
         for v in bundle.visible_variants(pid):

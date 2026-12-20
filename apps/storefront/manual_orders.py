@@ -120,9 +120,10 @@ def create_or_refresh_link(invoice: Invoice, admin_user=None, *, rotate: bool = 
 
 
 def load_manual_bundle(product_ids) -> catalog.ProductBundle:
-    """Loads products INCLUDING those with no photos (only_media=False)."""
+    """Loads products INCLUDING those with no photos (only_media=False) and without safety stock deduction (min_qty=0)."""
     bundle = catalog.ProductBundle.load(product_ids, with_images=True)
     bundle.only_media = False
+    bundle.min_qty = 0.0
     return bundle
 
 
