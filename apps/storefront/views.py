@@ -384,7 +384,7 @@ class ProductSearchView(PublicView):
 
 class ProductGetSelectedProductsView(PublicView):
     def get(self, request):
-        selections = list(SelectedProduct.objects.filter(is_deleted=False).order_by("sorting_weight", "id"))
+        selections = list(SelectedProduct.for_slider(request.query_params.get("slider")).filter(is_deleted=False).order_by("sorting_weight", "id"))
         bundle = catalog.ProductBundle.load([s.product_id for s in selections])
         data = []
         for s in selections:

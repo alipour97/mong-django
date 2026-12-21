@@ -362,13 +362,17 @@ def _cards(pids: list[int], selections: dict[int, SelectedProduct]) -> list[dict
     return out
 
 
-def _selections() -> dict[int, SelectedProduct]:
-    return {s.product_id: s for s in SelectedProduct.objects.filter(is_deleted=False).order_by("sorting_weight", "id")}
+def _slider(request):
+    return SelectedProduct.for_slider(request.query_params.get("slider"))
+
+
+def _selections(request) -> dict[int, SelectedProduct]:
+    return {s.product_id: s for s in _slider(request).filter(is_deleted=False).order_by("sorting_weight", "id")}
 
 
 class SelectedListView(AdminView):
     def get(self, request):
-        selections = _selections()
+        selections = _selections(request)
         return ok({"result": _cards(list(selections), selections)})
 
 
@@ -380,11 +384,14 @@ class SelectedAddView(AdminView):
         if not Product.objects.filter(id=pid, is_deleted=False).exists():
             return fail(NOT_FOUND, 404)
         color = to_int(request.query_params.get("featureValueId"))
-        top = SelectedProduct.objects.filter(is_deleted=False).aggregate(m=Max("sorting_weight"))["m"] or Decimal(0)
-        s = SelectedProduct.objects.filter(product_id=pid).first()
+        selections = _slider(request)
+        top = selections.filter(is_deleted=False).aggregate(m=Max("sorting_weight"))["m"] or Decimal(0)
+        s = selections.filter(product_id=pid).first()
         if s is None:
-            s = SelectedProduct.objects.create(product_id=pid, color_id=color, sorting_weight=top + WEIGHT_STEP,
-                                               created=timezone.now())
+            s = SelectedProduct.objects.create(
+                is_discount_slider=request.query_params.get("slider") == "discounts",
+                product_id=pid, color_id=color, sorting_weight=top + WEIGHT_STEP, created=timezone.now(),
+            )
         else:
             s.color_id = color if color is not None else s.color_id
             if s.sorting_weight != top or s.is_deleted:
@@ -397,7 +404,7 @@ class SelectedAddView(AdminView):
 
 class SelectedDeleteView(AdminView):
     def post(self, request):
-        qs = SelectedProduct.objects.filter(is_deleted=False)
+        qs = _slider(request).filter(is_deleted=False)
         sid, pid = to_int(request.query_params.get("id")), to_int(request.query_params.get("productId"))
         if sid is not None:
             qs = qs.filter(id=sid)
@@ -415,7 +422,7 @@ class SelectedWeightView(AdminView):
     """Like the old panel: below the smallest weight -> half of it; above the largest -> largest + 256."""
 
     def post(self, request):
-        s = SelectedProduct.objects.filter(id=to_int(request.query_params.get("id")), is_deleted=False).first()
+        s = _slider(request).filter(id=to_int(request.query_params.get("id")), is_deleted=False).first()
         if s is None:
             return fail("ایتمی با این شناسه یافت نشد.", 404)
         try:
@@ -426,7 +433,7 @@ class SelectedWeightView(AdminView):
             return ok({"result": True})
         if weight <= 0:
             return ok({"result": False})
-        agg = SelectedProduct.objects.filter(is_deleted=False).aggregate(lo=Min("sorting_weight"), hi=Max("sorting_weight"))
+        agg = _slider(request).filter(is_deleted=False).aggregate(lo=Min("sorting_weight"), hi=Max("sorting_weight"))
         if agg["lo"] is not None and weight < agg["lo"]:
             weight = agg["lo"] / 2
         if agg["hi"] is not None and weight > agg["hi"]:
@@ -439,7 +446,7 @@ class SelectedWeightView(AdminView):
 
 class SelectedClearView(AdminView):
     def post(self, request):
-        qs = SelectedProduct.objects.filter(is_deleted=False)
+        qs = _slider(request).filter(is_deleted=False)
         if not qs.exists():
             return fail("لیست قبلا خالی شده است.", 404)
         qs.delete()
@@ -459,11 +466,11 @@ class BriefProductsView(AdminView):
             "search": q.get("Search") or "",
             "filteredCategoryIds": int_list(q.getlist("CategoryIds")),
             "filteredFeatureId": int_list(q.getlist("FeatureValueIds")),
-            "sortCriteriaId": 2,
+            "sortCriteriaId": 8 if q.get("sortCriteriaId") == "8" else 2,
         }
         rows = catalog.filter_rows(payload)
         page = paginated(rows, to_int(q.get("pageNumber"), 1), to_int(q.get("pageSize"), 10))
-        page["items"] = _cards([r.id for r in page["items"]], _selections())
+        page["items"] = _cards([r.id for r in page["items"]], _selections(request))
         return ok({"result": page})
 
 

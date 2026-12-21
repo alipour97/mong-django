@@ -689,7 +689,7 @@ def _build_listing_rows() -> list[ListingRow]:
         .values("product_id").annotate(avg=Avg("score")).values_list("product_id", "avg")
     )
     featured: dict[int, float] = {}
-    for pid, weight in SelectedProduct.objects.filter(is_deleted=False).values_list("product_id", "sorting_weight"):
+    for pid, weight in SelectedProduct.for_slider("products").filter(is_deleted=False).values_list("product_id", "sorting_weight"):
         featured[pid] = min(float(weight), featured.get(pid, math.inf))
     rows = []
     for pid, p in bundle.products.items():

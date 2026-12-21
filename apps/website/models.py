@@ -575,7 +575,13 @@ class FileMediaTag(LegacyMixin):
 
 
 class SelectedProduct(LegacyMixin):
-    """Products picked by the admin for the home page slider."""
+    """Products picked by the admin for the home page sliders."""
+
+    is_discount_slider = models.BooleanField(default=False)
+
+    @classmethod
+    def for_slider(cls, slider):
+        return cls.objects.filter(is_discount_slider=slider == "discounts")
 
     id = models.BigAutoField(primary_key=True)
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="selections")
