@@ -26,6 +26,7 @@ from django.db.models import Count, Q, Value
 from django.db.models.functions import Concat, Trim
 from django.utils import timezone
 
+from apps.samian.services.customers import club_id
 from apps.samian.models import SamianSalesTransaction
 from apps.smsir import normalize_mobile
 from apps.storefront import catalog
@@ -52,7 +53,7 @@ def _purchases(customers) -> dict[int, int]:
     (the panel's invoices; store purchases are not counted)."""
     samian = {c.samian_customer_id: c.id for c in customers if c.samian_customer_id}
     counts = (
-        SamianSalesTransaction.objects.filter(samian_customer_id__in=samian, store_order_id__isnull=False)
+        SamianSalesTransaction.objects.filter(club_config_id=club_id(), samian_customer_id__in=samian, store_order_id__isnull=False)
         .values_list("samian_customer_id").annotate(n=Count("pk"))
     )
     out = {samian[sid]: n for sid, n in counts}
@@ -75,7 +76,7 @@ def _month_start():
 class LabelsView(AdminView):
     def get(self, request):
         qs = _customers()
-        buyers = SamianSalesTransaction.objects.filter(
+        buyers = SamianSalesTransaction.objects.filter(club_config_id=club_id(),
             store_order_id__isnull=False, samian_customer_id__in=qs.exclude(samian_customer=None).values("samian_customer_id")
         ).values("samian_customer_id").distinct().count()
         return ok({"result": {

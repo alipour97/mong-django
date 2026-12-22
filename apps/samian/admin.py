@@ -79,7 +79,7 @@ class SamianCustomerAddressInline(admin.TabularInline):
 
 @admin.register(SamianCustomer)
 class SamianCustomerAdmin(admin.ModelAdmin):
-    list_display = ("samian_id", "first_name", "last_name", "mobile", "club_level", "wallet_balance")
+    list_display = ("samian_id", "first_name", "last_name", "mobile", "club_config_id", "club_level", "wallet_balance", "payable_wallet_balance")
     search_fields = ("first_name", "last_name", "mobile", "national_code")
     list_filter = ("club_level", "is_active")
     inlines = [SamianCustomerAddressInline]

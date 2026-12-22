@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 import requests
 
@@ -165,11 +166,15 @@ class SamianTokenManager:
         for path in _get_token_file_candidates(scope):
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(cleaned, encoding="utf-8")
-                try:
-                    path.chmod(0o666)
-                except Exception:
-                    pass
+                # Create with owner-only permissions and atomically replace older files.
+                with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as tmp:
+                    staging = Path(tmp.name)
+                    try:
+                        tmp.write(cleaned)
+                        tmp.flush()
+                        staging.replace(path)
+                    finally:
+                        staging.unlink(missing_ok=True)
             except Exception as exc:
                 logger.debug("Failed persisting Samian token to %s: %s", path, exc)
 

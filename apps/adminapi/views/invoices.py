@@ -39,6 +39,7 @@ from django.db.models.functions import Abs, Coalesce
 from django.http import HttpResponse
 from django.utils import timezone
 
+from apps.samian.services.customers import club_id
 from apps.payhub import service as payhub
 from apps.erp.connector import Refused
 from apps.samian.models import SamianColor, SamianProduct, SamianSalesRow, SamianSalesTransaction
@@ -96,7 +97,7 @@ def _invoices():
     site_paid_at = (Invoice.objects.filter(samian_transaction_id=OuterRef("samian_id"), paid_at__isnull=False)
                     .order_by("-paid_at").values("paid_at")[:1])
     return (
-        SamianSalesTransaction.objects.filter(rows__isnull=False, store_order_id__isnull=False)
+        SamianSalesTransaction.objects.filter(club_config_id=club_id(), rows__isnull=False, store_order_id__isnull=False)
         .annotate(
             invoice_date=Coalesce(Subquery(site_paid_at), "transaction_date"),
             amount=_signed("gross_amount"), reduction_amount=_signed("discount_amount"),

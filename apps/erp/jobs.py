@@ -53,7 +53,7 @@ def _erp(log) -> list[str]:
     if connector.name == "samian":  # its tables come first from the API; the connector builds the site from them
         from django.core.management import call_command
 
-        call_command("sync_samian_erp")
+        call_command("sync_samian_erp", skip_site_sync=True)
     r = connector.sync(log=log)
     catalog.clear_caches()
     return [

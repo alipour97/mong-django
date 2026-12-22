@@ -20,6 +20,7 @@ from django.db.models import Count, Q
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 
+from apps.samian.services.customers import club_id
 from apps.samian.models import SamianSalesTransaction
 from apps.storefront import catalog
 from apps.storefront.envelope import jalali
@@ -74,7 +75,7 @@ class RecentView(AdminView):
         )
         customers = Customer.objects.in_bulk([c.commenter_id for c in comments if c.commenter_id])
         purchases = dict(
-            SamianSalesTransaction.objects.filter(samian_customer_id__in=[x.samian_customer_id for x in customers.values() if x.samian_customer_id])
+            SamianSalesTransaction.objects.filter(club_config_id=club_id(), samian_customer_id__in=[x.samian_customer_id for x in customers.values() if x.samian_customer_id])
             .values_list("samian_customer_id").annotate(n=Count("pk"))
         )
         items = []

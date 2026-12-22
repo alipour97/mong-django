@@ -30,7 +30,7 @@ from apps.samian.models import (
     SamianSalesTransaction,
     SamianSyncLog,
 )
-from apps.samian.services.customers import _iter_matching, _upsert
+from apps.samian.services.customers import _iter_matching, _upsert, club_id
 from apps.samian.services.erp_sync import _dec, _dt, _int, _log_finish, _log_start, _money, _s, _warehouse_pks
 
 logger = logging.getLogger(__name__)
@@ -39,7 +39,7 @@ PAGE = 1000
 
 TRANSACTION_FIELDS = [
     "transaction_code", "transaction_unique_id", "transaction_date", "report_date", "order_date",
-    "samian_customer", "customer_samian_id", "warehouse_id", "warehouse", "samian_warehouse",
+    "club_config_id", "samian_customer", "customer_samian_id", "warehouse_id", "warehouse", "samian_warehouse",
     "department_id", "department", "cash_id", "cash_name", "cashier_person_id", "cashier_name",
     "status_id", "status", "total_amount", "total_discount", "total_vat", "net_amount",
     "rounding_discount", "transaction_score", "is_first_buy", "year_info_id", "delivery_address",
@@ -57,8 +57,13 @@ ROW_FIELDS = [
 ]
 
 
-def _transaction(item: dict, customer_pks: dict[int, int], warehouse_pks: dict[int, int]) -> SamianSalesTransaction:
+def _transaction(item: dict, customer_pks: dict[int, int], warehouse_pks: dict[int, int], club: int) -> SamianSalesTransaction:
     tx_date = _dt(item.get("transactiondate"))
+    invoice_club = _int(item.get("posclubconfig_id"))
+    # Keep Mong product sales from all branches for aggregate sales statistics.
+    # Only this club's invoices may carry customer and web checkout details.
+    if invoice_club != club:
+        item = {k: v for k, v in item.items() if not k.startswith(("delivery", "store", "poscustomer"))}
     customer = _int(item.get("poscustomer_id"))
     warehouse = _int(item.get("warehouse_id"))
     return SamianSalesTransaction(
@@ -68,6 +73,7 @@ def _transaction(item: dict, customer_pks: dict[int, int], warehouse_pks: dict[i
         transaction_date=tx_date,
         report_date=timezone.localtime(tx_date).date() if tx_date else None,
         order_date=_dt(item.get("orderdate")),
+        club_config_id=invoice_club,
         samian_customer_id=customer_pks.get(customer),
         customer_samian_id=customer,
         warehouse_id=warehouse,
@@ -157,9 +163,13 @@ def _link_rows_to_transactions(row_ids: list[int] | None = None) -> None:
 
 def link_customers() -> int:
     """Attach invoices to the Samian customers we hold (site customers, see services/customers.py)."""
-    pks = dict(SamianCustomer.objects.values_list("samian_id", "pk"))
+    club = club_id()
+    pks = dict(SamianCustomer.objects.filter(club_config_id=club).values_list("samian_id", "pk"))
+    SamianSalesTransaction.objects.filter(samian_customer__isnull=False).exclude(
+        club_config_id=club, samian_customer__club_config_id=club
+    ).update(samian_customer=None)
     changed = []
-    for t in SamianSalesTransaction.objects.filter(customer_samian_id__in=pks).only("pk", "customer_samian_id", "samian_customer"):
+    for t in SamianSalesTransaction.objects.filter(club_config_id=club, customer_samian_id__in=pks).only("pk", "customer_samian_id", "samian_customer"):
         if t.samian_customer_id != pks[t.customer_samian_id]:
             t.samian_customer_id = pks[t.customer_samian_id]
             changed.append(t)
@@ -206,10 +216,11 @@ def sync_sales(client: SamianClient | None = None, *, full: bool = False) -> dic
 
         # Invoice headers: new ones, and on a full run all of them (status can change).
         wanted = tx_ids if full else tx_ids - set(SamianSalesTransaction.objects.filter(samian_id__in=tx_ids).values_list("samian_id", flat=True))
-        customer_pks = dict(SamianCustomer.objects.values_list("samian_id", "pk"))
+        club = club_id()
+        customer_pks = dict(SamianCustomer.objects.filter(club_config_id=club).values_list("samian_id", "pk"))
         warehouse_pks = _warehouse_pks()
         headers = [
-            _transaction(item, customer_pks, warehouse_pks)
+            _transaction(item, customer_pks, warehouse_pks, club)
             for item in _iter_matching(client, "retail/postransaction", "postransaction_id", "postransaction_id", sorted(wanted))
         ]
         _upsert(SamianSalesTransaction, headers, TRANSACTION_FIELDS)

@@ -54,6 +54,7 @@ SECTIONS = {
         "SAMIAN_USERNAME": Field("نام کاربری سامیان"),
         "SAMIAN_PASSWORD": Field("رمز سامیان", "secret"),
         "SAMIAN_TIMEOUT": Field("مهلت پاسخ سامیان (ثانیه)", "integer", minimum=1, maximum=600),
+        "SAMIAN_CLUB_ID": Field("شناسه باشگاه مشتریان مانگ در سامیان", "integer", 14051, minimum=1),
         "SAMIAN_BRAND_IDS": Field("شناسه برندها در سامیان", "ids"),
         "STOREFRONT_BRAND_IDS": Field("شناسه برندهای فروشگاه", "ids"),
         "STOREFRONT_STOCK_WAREHOUSE_IDS": Field("انبارهای پیش‌فرض فروش آنلاین سامیان", "ids",

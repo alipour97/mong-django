@@ -105,11 +105,17 @@ def _validate(section, overrides):
         return resolved(key, fields[key], overrides)
 
     if section == "general" and "SAMIAN_BASE_URL" in overrides:
+        import os
+        from django.conf import settings as django_settings
         from apps.samian.config import SamianSettings
 
         if not get("SAMIAN_BASE_URL"):
             raise ValueError
-        SamianSettings(base_url=get("SAMIAN_BASE_URL"))
+        allow_prod = (
+            getattr(django_settings, "SAMIAN_ALLOW_PRODUCTION", False)
+            or os.getenv("SAMIAN_ALLOW_PRODUCTION", "False").lower() in ("true", "1")
+        )
+        SamianSettings(base_url=get("SAMIAN_BASE_URL"), allow_production_server=allow_prod)
     if section == "bank" and "MELLAT_TERMINAL_ID" in overrides:
         from apps.payhub.mellat import positive_long
 

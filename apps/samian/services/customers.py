@@ -1,27 +1,12 @@
-"""
-Customers and their addresses, read from Samian.
-
-Samian is shared with Lebaza, so instead of copying every Samian customer this
-reads only the people who have an account on the site (website.Customer),
-matched by mobile number, the one identifier both sides have:
-
-    retail/poscustomer          -> SamianCustomer          filter mobilephone
-    accounts/contactinfo        -> SamianCustomerAddress   filter poscustomer_id
-
-Samian has no "in" filter, so each request asks for CHUNK ids joined with
-"or". Every Samian customer with the site customer's mobile is kept (a person
-can have several); website.Customer.samian_customer points at the oldest.
-Their purchase history is the Mong sales of services/sales.py attached to
-these customers.
-
-Read only: nothing is written to Samian.
-"""
+"""Sync site accounts using Samian club membership, independently of the optional tier."""
 from __future__ import annotations
 
 import logging
 from typing import Any, Iterable, Iterator
 
 from django.utils import timezone
+
+from apps.site_settings import value as site_value
 
 from apps.samian.client import SamianClient, get_samian_client
 from apps.samian.models import (
@@ -90,6 +75,7 @@ def _upsert(model, instances: list, update_fields: list[str]) -> None:
 # Customers
 # ---------------------------------------------------------------------------
 CUSTOMER_FIELDS = [
+    "club_config_id", "membership_id", "payable_wallet_balance",
     "first_name", "last_name", "display_name", "mobile", "phone", "email",
     "gender_id", "gender", "club_level_id", "club_level",
     "customer_type_id", "customer_type", "customer_status_id", "customer_status",
@@ -99,9 +85,12 @@ CUSTOMER_FIELDS = [
 ]
 
 
-def _customer(item: dict) -> SamianCustomer:
+def _customer(item: dict, member: dict, levels: dict) -> SamianCustomer:
     return SamianCustomer(
         samian_id=_int(item.get("poscustomer_id") or item.get("id")),
+        club_config_id=_int(member["posclubconfig_id"]),
+        membership_id=_int(member["poscustomerclub_id"]),
+        payable_wallet_balance=_money(member.get("payablewalletbalance")),
         first_name=_s(item.get("name"), 150),
         last_name=_s(item.get("family"), 150),
         display_name=_s(item.get("fullname"), 255),
@@ -110,47 +99,82 @@ def _customer(item: dict) -> SamianCustomer:
         email=_s(item.get("email"), 254),
         gender_id=_int(item.get("gender_id")),
         gender=_s(item.get("__gender_id_value"), 32),
-        club_level_id=_int(item.get("posclublevel_id")),
-        club_level=_s(item.get("__posclublevel_id_value"), 128),
+        club_level_id=_int(member.get("posclublevel_id")),
+        club_level=_s(levels.get(_int(member.get("posclublevel_id"))), 128),
         customer_type_id=_int(item.get("customertype_id")),
         customer_type=_s(item.get("__customertype_id_value"), 128),
         customer_status_id=_int(item.get("customerstatus_id")),
         customer_status=_s(item.get("__customerstatus_id_value"), 128),
-        subscription_code=_s(item.get("subscriptioncode"), 128),
-        customer_card_num=_s(item.get("customercardnum"), 128),
+        subscription_code=_s(member.get("subscriptioncode"), 128),
+        customer_card_num=_s(member.get("customercardnum"), 128),
         national_code=_s(item.get("nationalcode") or item.get("nationalid"), 32),
         birthdate=_date(item.get("birthdate")),
-        subscription_date=_dt(item.get("subscriptiondate")),
-        wallet_balance=_money(item.get("walletbalance")),
-        club_point_score=_dec(item.get("clubpointscore")),
-        club_price_score=_money(item.get("clubpricescore")),
+        subscription_date=_dt(member.get("joindate")),
+        wallet_balance=_money(member.get("walletbalance")),
+        club_point_score=_dec(member.get("clubpointscore")),
+        club_price_score=_money(member.get("clubpricescore")),
         address=_s(item.get("address")),
         postal_code=_s(item.get("postalcode"), 32),
         is_active=bool(item.get("isactive", True)),
     )
 
 
-def sync_customers(client: SamianClient, mobiles: list[str]) -> int:
-    """Store the Samian customers that have one of these mobiles. Returns how many."""
+def club_id() -> int:
+    return int(site_value("general", "SAMIAN_CLUB_ID"))
+
+
+def club_rows(client, endpoint, key, club, extra=None, *, page_size=PAGE):
+    filters = [["posclubconfig_id", "=", club]]
+    if extra:
+        filters.extend(["and", extra])
+    for row in client.iter_keyset(endpoint, key=key, take_count=page_size, filters=filters):
+        if _int(row.get("posclubconfig_id")) == club:
+            yield row
+
+
+def matched_customers(client, mobiles, club):
+    """Mobile is a lookup hint. Only a confirmed membership authorizes a match."""
     wanted = set(mobiles)
-    instances = {}
-    # Samian stores the number as typed; ask for both 09.. and 9.. spellings.
-    variants = sorted({v for m in mobiles for v in (m, m[1:])})
-    for item in _iter_matching(client, "retail/poscustomer", "poscustomer_id", "mobilephone", variants):
-        c = _customer(item)
-        if c.samian_id and c.mobile in wanted:
-            instances[c.samian_id] = c
-    _upsert(SamianCustomer, list(instances.values()), CUSTOMER_FIELDS)
-    return len(instances)
+    variants = sorted({v for m in wanted for v in (m, m[1:])})
+    candidates = {}
+    for row in _iter_matching(client, "retail/poscustomer", "poscustomer_id", "mobilephone", variants):
+        cid = _int(row.get("poscustomer_id") or row.get("id"))
+        if cid and normalize_mobile(row.get("mobilephone")) in wanted:
+            candidates[cid] = row
+    matches = {}
+    for ids in _chunks(list(candidates), CHUNK):
+        for member in club_rows(client, "retail/poscustomerclub", "poscustomerclub_id", club,
+                                _any_of("poscustomer_id", ids)):
+            cid = _int(member.get("poscustomer_id"))
+            if cid not in ids or not _int(member.get("poscustomerclub_id")):
+                continue
+            if cid in matches:
+                raise ValueError("Duplicate Samian membership in the selected club")
+            matches[cid] = (candidates[cid], member)
+    return matches
 
 
-def link_site_customers(site_customers) -> int:
+def sync_customers(client: SamianClient, mobiles: list[str], club: int) -> dict[int, int]:
+    matches = matched_customers(client, mobiles, club)
+    levels = {}
+    if any(m.get("posclublevel_id") for _, m in matches.values()):
+        levels = {_int(r["posclublevel_id"]): r.get("clubleveltitle")
+                  for r in club_rows(client, "retail/posclublevel", "posclublevel_id", club)}
+    _upsert(SamianCustomer, [_customer(row, member, levels) for row, member in matches.values()], CUSTOMER_FIELDS)
+    # Keep old records for reconciliation but never reuse an unconfirmed membership.
+    SamianCustomer.objects.filter(mobile__in=mobiles, club_config_id=club).exclude(
+        samian_id__in=matches
+    ).update(club_config_id=None, membership_id=None, payable_wallet_balance=0)
+    return dict(SamianCustomer.objects.filter(samian_id__in=matches, club_config_id=club)
+                .values_list("samian_id", "pk"))
+
+
+def link_site_customers(site_customers, customer_pks) -> int:
     """Point each site customer at the oldest Samian customer with the same mobile."""
     from apps.website.models import Customer
 
     oldest: dict[str, int] = {}
-    mobiles = {normalize_mobile(c.cellphone) for c in site_customers}
-    for pk, mobile in SamianCustomer.objects.filter(mobile__in=mobiles).order_by("samian_id").values_list("pk", "mobile"):
+    for pk, mobile in SamianCustomer.objects.filter(pk__in=customer_pks.values()).order_by("samian_id").values_list("pk", "mobile"):
         oldest.setdefault(mobile, pk)
     now = timezone.now()
     for c in site_customers:
@@ -174,6 +198,8 @@ def sync_addresses(client: SamianClient, customer_pks: dict[int, int]) -> int:
     instances = []
     for item in _iter_matching(client, "accounts/contactinfo", "contactinfo_id", "poscustomer_id", list(customer_pks)):
         owner = _int(item.get("poscustomer_id"))
+        if owner not in customer_pks:
+            continue
         instances.append(SamianCustomerAddress(
             samian_id=_int(item.get("contactinfo_id") or item.get("id")),
             customer_id=customer_pks.get(owner),
@@ -214,13 +240,16 @@ def sync_site_customers(client: SamianClient | None = None, *, customer_ids: lis
         site = list(site)
         mobiles = sorted({normalize_mobile(c.cellphone) for c in site} - {""})
 
-        found = sync_customers(client, mobiles)
-        linked = link_site_customers(site)
-        customer_pks = dict(SamianCustomer.objects.filter(mobile__in=mobiles).values_list("samian_id", "pk"))
+        club = club_id()
+        # During migration the whole club can be empty. Never reconcile against that snapshot.
+        if next(club_rows(client, "retail/poscustomerclub", "poscustomerclub_id", club, page_size=1), None) is None:
+            return _log_finish(log, total=len(site), synced=0, details={"club_id": club, "skipped": "empty_club"})
+        customer_pks = sync_customers(client, mobiles, club)
+        linked = link_site_customers(site, customer_pks)
         addresses = sync_addresses(client, customer_pks)
         invoices = link_customers()
         return _log_finish(log, total=len(site), synced=linked, details={
-            "samian_customers": found, "linked": linked, "addresses": addresses, "invoices_attached": invoices,
+            "club_id": club, "samian_customers": len(customer_pks), "linked": linked, "addresses": addresses, "invoices_attached": invoices,
         })
     except Exception as exc:
         logger.exception("sync_site_customers failed")

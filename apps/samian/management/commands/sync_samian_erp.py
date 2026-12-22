@@ -13,7 +13,6 @@ Usage:
 from __future__ import annotations
 
 import time
-from django.core.management import call_command
 from django.core.management.base import BaseCommand
 
 from apps.site_settings import value as site_value
@@ -57,12 +56,19 @@ class Command(BaseCommand):
             default=None,
             help="حداکثر تعداد رکوردها",
         )
+        parser.add_argument(
+            "--skip-site-sync",
+            action="store_true",
+            default=False,
+            help="فقط جداول سامیان را به‌روز کن و جدول‌های سایت را بازسازی نکن",
+        )
 
     def handle(self, *args, **options):
         only = options["only"]
         full = options["full"]
         take_count = options["take_count"]
         max_records = options["max_records"]
+        skip_site_sync = options["skip_site_sync"]
 
         client = get_samian_client()
         t0 = time.time()
@@ -116,8 +122,12 @@ class Command(BaseCommand):
                     f"\n  مدت زمان: {time.time() - t0:.1f} ثانیه"
                 ))
 
-            if site_value('general', 'ERP_CONNECTOR') == "samian":
-                call_command("sync_erp", stdout=self.stdout)
+            if not skip_site_sync and site_value('general', 'ERP_CONNECTOR') == "samian":
+                from apps.erp.connector import get_connector
+                from apps.storefront import catalog
+
+                get_connector().sync(log=self.stdout.write)
+                catalog.clear_caches()
 
         except Exception as exc:
             self.stdout.write(self.style.ERROR(f"سینک ناموفق: {exc}"))

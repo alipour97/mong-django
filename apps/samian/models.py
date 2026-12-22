@@ -426,6 +426,9 @@ class SamianCustomer(models.Model):
     gender_id = models.IntegerField(_("شناسه جنسیت"), null=True, blank=True)
     gender = models.CharField(_("جنسیت"), max_length=32, blank=True, default="")
 
+    club_config_id = models.BigIntegerField(_("شناسه باشگاه"), null=True, blank=True, db_index=True)
+    membership_id = models.BigIntegerField(_("شناسه عضویت"), null=True, blank=True)
+    payable_wallet_balance = models.BigIntegerField(_("اعتبار قابل پرداخت (ریال)"), default=0)
     club_level_id = models.IntegerField(_("شناسه سطح باشگاه"), null=True, blank=True, db_index=True)
     club_level = models.CharField(_("سطح باشگاه"), max_length=128, blank=True, default="")
     customer_type_id = models.IntegerField(_("شناسه نوع مشتری"), null=True, blank=True)
@@ -509,6 +512,7 @@ class SamianCustomerAddress(models.Model):
 # ---------------------------------------------------------------------------
 
 class SamianSalesTransaction(models.Model):
+    club_config_id = models.BigIntegerField(_("شناسه باشگاه"), null=True, blank=True, db_index=True)
     samian_id = models.BigIntegerField(_("شناسه فاکتور در سامیان"), unique=True, db_index=True)
     transaction_code = models.CharField(
         _("کد فاکتور"), max_length=128, blank=True, default="", db_index=True,

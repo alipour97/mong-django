@@ -168,16 +168,10 @@ class OrderService:
         if not clean_mobile:
             return None
 
-        # Filter by customer tel or cell
-        filters = samian_filters(("cellphone", "=", clean_mobile))
-        customers = self.get_customers_page(take_count=5, filters=filters)
-        if customers:
-            return customers[0]
+        from .customers import club_id, matched_customers
 
-        # Alternative field: tel1
-        filters_tel = samian_filters(("tel1", "=", clean_mobile))
-        customers = self.get_customers_page(take_count=5, filters=filters_tel)
-        return customers[0] if customers else None
+        matches = matched_customers(self.client, [clean_mobile], club_id())
+        return matches[min(matches)][0] if matches else None
 
     # -------------------------------------------------------------------------
     # 4. Create Sales Invoice (Online Order Submission)
@@ -218,7 +212,9 @@ class OrderService:
         mobile = normalize_mobile(order_data.get("customer_mobile"))
         warehouse_id = int(order_data.get("warehouse_id", 1))
 
-        # Look up or use existing customer ID if available
+        from .customers import club_id
+
+        club = club_id()
         customer = self.find_customer_by_mobile(mobile) if mobile else None
         pos_customer_id = customer.get("poscustomer_id") or customer.get("id") if customer else None
 
@@ -273,6 +269,7 @@ class OrderService:
             "Cashes_ID": 1,
             "TransactionID": tx_unique_id,
             "TransactionDate": tx_date_str,
+            "PosClubConfig_ID": club,
             "PosCustomer_ID": pos_customer_id,
             "WareHouse_ID": warehouse_id,
             "DepartmentInfo_ID": 0,
@@ -295,6 +292,7 @@ class OrderService:
             "transactionuniqueid": tx_unique_id,
             "transactiondate": now_dt.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3],
             "warehouse_id": warehouse_id,
+            "posclubconfig_id": club,
             "poscustomer_id": pos_customer_id,
             "tramount": total_amount,
             "trdiscountcost": total_discount,

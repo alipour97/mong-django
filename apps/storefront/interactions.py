@@ -23,6 +23,7 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import AuthenticationFailed
 
+from apps.samian.services.customers import club_id
 from apps.samian.models import SamianSalesRow
 from apps.website.models import (
     Article, ArticleComment, ArticleLike, CooperationRequest, MediaAttachment, Product, ProductComment, ProductCommentLike,
@@ -54,7 +55,7 @@ def bought(customer, product_id: int) -> bool:
         return False
     samian_product = ProductSamianLink.objects.filter(product_id=product_id).values_list("samian_product_id", flat=True).first()
     return bool(samian_product) and SamianSalesRow.objects.filter(
-        transaction__samian_customer_id=customer.samian_customer_id, samian_product__samian_id=samian_product, is_return=False,
+        transaction__club_config_id=club_id(), transaction__samian_customer_id=customer.samian_customer_id, samian_product__samian_id=samian_product, is_return=False,
     ).exists()
 
 

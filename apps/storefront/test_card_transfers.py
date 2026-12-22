@@ -158,7 +158,7 @@ class CardTransferTests(TestCase):
     def test_synced_invoice_keeps_its_site_payment_date(self):
         paid_at = timezone.now()
         receipt = SamianSalesTransaction.objects.create(
-            samian_id=598, store_order_id=self.invoice.pk, order_web_status_id=2,
+            samian_id=598, club_config_id=14051, store_order_id=self.invoice.pk, order_web_status_id=2,
             order_date=paid_at - timedelta(days=4), transaction_date=paid_at - timedelta(days=1),
         )
         SamianSalesRow.objects.create(samian_id=499, transaction=receipt, discount_amount=1000)

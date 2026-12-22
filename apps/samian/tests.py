@@ -20,7 +20,7 @@ from apps.samian import (
     extract_total_count,
     samian_filters,
 )
-from apps.samian.auth import soft_auth_failure
+from apps.samian.auth import _get_token_file_candidates, soft_auth_failure
 
 
 class SamianConfigTests(TestCase):
@@ -71,6 +71,9 @@ class SamianAuthTests(TestCase):
     def test_token_caching_and_clearing(self):
         scope = "test_server:8087"
         SamianTokenManager.set_token("sample_token_123", scope=scope)
+        for path in _get_token_file_candidates(scope):
+            if path.exists():
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         self.assertEqual(SamianTokenManager.get_token(scope), "sample_token_123")
         SamianTokenManager.clear_token(scope)
         self.assertIsNone(SamianTokenManager.get_token(scope))
