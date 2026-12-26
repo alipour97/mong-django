@@ -61,7 +61,7 @@ class SiteSettingsTests(TestCase):
         self.assertEqual(self.stored("general", "BEST_SELLER_SOURCE"), "site")
         self.assertEqual(self.save("general", {"BEST_SELLER_SOURCE": "invalid"}).status_code, 400)
         self.assertEqual(self.save("general", {"DATABASE_URL": "invalid"}).status_code, 400)
-        self.assertEqual(self.save("general", {"SAMIAN_BASE_URL": "http://192.0.2.5:8086"}).status_code, 400)
+        self.assertEqual(self.save("general", {"SAMIAN_BASE_URL": "http://192.0.2.5:8086"}).status_code, 200)
 
     def test_writer_and_anonymous_accounts_cannot_change_settings(self):
         role = AdminRole.objects.create(id=3, role_type=AdminRole.Type.WRITER, title="Writer")

@@ -36,7 +36,7 @@ class SamianSettings:
     timeout: int = DEFAULT_SAMIAN_TIMEOUT
     token_scope: str | None = None
     token_cache_timeout: int = DEFAULT_TOKEN_CACHE_TIMEOUT
-    allow_production_server: bool = False
+    allow_production_server: bool = True
     extra_headers: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
@@ -64,7 +64,7 @@ def get_samian_settings(
     password: str | None = None,
     timeout: int | None = None,
     token_scope: str | None = None,
-    allow_production: bool = False,
+    allow_production: bool = True,
 ) -> SamianSettings:
     """
     Resolve Samian ERP configuration with the following priority:
@@ -110,8 +110,8 @@ def get_samian_settings(
     allow_prod = (
         allow_production
         or (django_settings is not None and django_settings.configured
-            and getattr(django_settings, "SAMIAN_ALLOW_PRODUCTION", False))
-        or os.getenv("SAMIAN_ALLOW_PRODUCTION", "False").lower() in ("true", "1")
+            and getattr(django_settings, "SAMIAN_ALLOW_PRODUCTION", True))
+        or os.getenv("SAMIAN_ALLOW_PRODUCTION", "True").lower() in ("true", "1")
     )
 
     if managed and not token_scope and (resolved_base_url, resolved_username, resolved_password) != (
