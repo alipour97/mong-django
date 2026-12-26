@@ -1660,6 +1660,33 @@ class SyncPanelTests(TestCase):
         done = self.client.get(f"/api/admin/v1/Dashboard/SyncRun?id={run['id']}").json()["data"]["result"]
         self.assertEqual((done["running"], done["ok"], done["changes"]), (False, True, ["y"]))
         self.assertEqual(self.client.post("/api/admin/v1/Dashboard/SyncRun", {"job": "nope"}, format="json").status_code, 404)
+        self.assertEqual(self.client.post("/api/admin/v1/Dashboard/SyncRun", {"job": "samian_catalog"}, format="json").status_code, 400)
+
+    @override_settings(ERP_CONNECTOR="samian")
+    def test_samian_panel_exposes_runnable_samian_jobs_and_logs(self):
+        result = self.status()
+        incoming_keys = [i["operationKey"] for i in result["incomingData"]]
+        self.assertEqual(incoming_keys, ["samian_catalog", "erp", "lebazai", "sales", "samian_customers"])
+        self.assertTrue(all(i["canRun"] for i in result["incomingData"]))
+        self.assertEqual([i["operationKey"] for i in result["outgoingData"]], ["outbox", "pending"])
+        self.assertEqual(self.client.post("/api/admin/v1/Dashboard/SyncRun", {"job": "customers"}, format="json").status_code, 400)
+
+        from . import jobs
+
+        def fake_catalog(name, *args, stdout=None, stderr=None, **kwargs):
+            if stdout:
+                stdout.write("مرحله ۱: برندها\n")
+            raise RuntimeError("Samian 500 timeout")
+
+        with mock.patch("django.core.management.call_command", side_effect=fake_catalog):
+            run = jobs.start("samian_catalog", by="a", background=False)
+        self.assertFalse(run.ok)
+        self.assertEqual(run.error, "Samian 500 timeout")
+        self.assertIn("مرحله ۱: برندها", run.log)
+        self.assertIn("RuntimeError: Samian 500 timeout", run.traceback)
+        fetched = self.client.get(f"/api/admin/v1/Dashboard/SyncRun?id={run.id}").json()["data"]["result"]
+        self.assertIn("مرحله ۱: برندها", fetched["log"])
+        self.assertIn("RuntimeError: Samian 500 timeout", fetched["traceback"])
 
 
 class DashboardTests(TestCase):

@@ -171,6 +171,8 @@ class SyncRun(models.Model):
     ok = models.BooleanField("موفق", null=True)  # null while it runs
     changes = models.JSONField("تغییرات", default=list, blank=True)  # Persian lines
     error = models.TextField("خطا", blank=True, default="")
+    log = models.TextField("لاگ", blank=True, default="")
+    traceback = models.TextField("جزئیات خطا", blank=True, default="")
     by = models.CharField("توسط", max_length=128, blank=True, default="")
 
     class Meta:

@@ -17,8 +17,10 @@ schedule (yellow), "error" when its last run failed (red). A run by hand counts 
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
+import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
@@ -32,6 +34,10 @@ logger = logging.getLogger(__name__)
 
 KEEP = timedelta(days=7)  # outbox alone runs 1440 times a day
 STUCK = timedelta(minutes=30)  # a run not finished after this has died with its process
+MAX_LOG_CHARS = 60_000
+MAX_TRACEBACK_CHARS = 30_000
+LOG_FLUSH_INTERVAL = 1.0
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
 @dataclass(frozen=True)
@@ -42,6 +48,106 @@ class Job:
     period: str  # how often cron runs it, for the panel
     every: timedelta  # a last automatic run older than twice this is late
     work: Callable[[Callable[[str], None]], list[str]]  # returns what changed, in Persian
+    connector: str = ""  # "" for all connectors, or "dadehfa" / "samian"
+
+
+class _RunLog:
+    """Captures stdout/stderr/logger lines for a SyncRun and flushes them to DB while running."""
+
+    def __init__(self, run_id: int, job_key: str, forward: Callable[[str], None] | None = None):
+        self.run_id = run_id
+        self.job_key = job_key
+        self.forward = forward
+        self._lock = threading.Lock()
+        self._chunks: list[str] = []
+        self._size = 0
+        self._last_flush = 0.0
+        self._dirty = False
+
+    def __call__(self, text: str) -> None:
+        self.write(text if text.endswith("\n") else f"{text}\n")
+
+    def write(self, text: str) -> int:
+        if not text:
+            return 0
+        clean = _ANSI_RE.sub("", str(text))
+        if not clean:
+            return 0
+        now = time.monotonic()
+        should_flush = False
+        with self._lock:
+            self._chunks.append(clean)
+            self._size += len(clean)
+            if self._size > MAX_LOG_CHARS:
+                joined = "".join(self._chunks)[-MAX_LOG_CHARS:]
+                self._chunks = [joined]
+                self._size = len(joined)
+            self._dirty = True
+            if now - self._last_flush >= LOG_FLUSH_INTERVAL:
+                self._last_flush = now
+                should_flush = True
+        if self.forward:
+            self.forward(clean.rstrip("\n"))
+        if should_flush:
+            self.flush()
+        return len(text)
+
+    def flush(self) -> None:
+        with self._lock:
+            if not self._dirty:
+                return
+            snapshot = "".join(self._chunks)
+            self._dirty = False
+            self._last_flush = time.monotonic()
+        try:
+            SyncRun.objects.filter(pk=self.run_id).update(log=snapshot)
+        except Exception:
+            pass  # never fail the sync job if a progress flush hits a transient DB issue
+
+    def isatty(self) -> bool:
+        return False
+
+    def text(self) -> str:
+        with self._lock:
+            return "".join(self._chunks)
+
+
+class _ThreadLogHandler(logging.Handler):
+    """Forwards logging records emitted by the sync thread into its _RunLog."""
+
+    def __init__(self, thread_id: int, collector: _RunLog):
+        super().__init__(level=logging.INFO)
+        self.thread_id = thread_id
+        self.collector = collector
+        self.setFormatter(logging.Formatter("[%(levelname)s] %(name)s: %(message)s"))
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.thread != self.thread_id:
+            return
+        try:
+            self.collector.write(self.format(record) + "\n")
+        except Exception:
+            pass
+
+
+def _stream(log):
+    """Returns a file-like stream for call_command stdout/stderr."""
+    if hasattr(log, "write"):
+        return log
+
+    class _Adapter:
+        def write(self, text: str) -> int:
+            if text and text.strip():
+                log(text.rstrip("\n"))
+            return len(text)
+
+        def flush(self) -> None:
+            pass
+
+        def isatty(self) -> bool:
+            return False
+
+    return _Adapter()
 
 
 def _erp(log) -> list[str]:
@@ -53,7 +159,8 @@ def _erp(log) -> list[str]:
     if connector.name == "samian":  # its tables come first from the API; the connector builds the site from them
         from django.core.management import call_command
 
-        call_command("sync_samian_erp", skip_site_sync=True)
+        stream = _stream(log)
+        call_command("sync_samian_erp", skip_site_sync=True, stdout=stream, stderr=stream)
     r = connector.sync(log=log)
     catalog.clear_caches()
     return [
@@ -63,6 +170,25 @@ def _erp(log) -> list[str]:
         f"خوانده شد: {r.get('products', 0)} کالا، {r.get('variants', 0)} تنوع، "
         f"{r.get('coupons', 0)} کوپن، {r.get('gift_cards', 0)} کارت هدیه",
     ]
+
+
+def _samian_catalog(log) -> list[str]:
+    from django.core.management import call_command
+
+    from apps.storefront import catalog
+
+    stream = _stream(log)
+    call_command("sync_samian_catalog", stdout=stream, stderr=stream)
+    catalog.clear_caches()
+    return ["کاتالوگ، دسته‌ها و محصولات سامیان همگام‌سازی شد"]
+
+
+def _samian_customers(log) -> list[str]:
+    from django.core.management import call_command
+
+    stream = _stream(log)
+    call_command("sync_samian_customers", stdout=stream, stderr=stream)
+    return ["مشتریان و اطلاعات باشگاه از سامیان همگام‌سازی شد"]
 
 
 def _lebazai(log) -> list[str]:
@@ -120,6 +246,12 @@ def _sales(log) -> list[str]:
 
     connector = get_connector()
     lines = []
+    if connector.name == "samian":
+        from django.core.management import call_command
+
+        stream = _stream(log)
+        call_command("sync_samian_sales", stdout=stream, stderr=stream)
+        lines.append("فروش شعب از سامیان دریافت شد")
     source = site_value("general", "BEST_SELLER_SOURCE")
     sold = _site_sold() if source == "site" else connector.sold()
     if sold is not None:
@@ -162,29 +294,38 @@ def _customers(log) -> list[str]:
 
 
 JOBS = {job.key: job for job in (
+    Job("samian_catalog", "کاتالوگ و محصولات از سامیان", "in", "هر شب", timedelta(days=1), _samian_catalog, connector="samian"),
     Job("erp", "کالا، قیمت، موجودی، کوپن و کارت هدیه", "in", "هر ۵ دقیقه", timedelta(minutes=5), _erp),
     Job("lebazai", "عکس و اطلاعات محصولات از LEBAZAI", "in", "هر شب", timedelta(days=1), _lebazai),
     Job("sales", "داده‌های فروش", "in", "هر ساعت", timedelta(hours=1), _sales),
+    Job("samian_customers", "مشتریان و باشگاه از سامیان", "in", "هر شب", timedelta(days=1), _samian_customers, connector="samian"),
     Job("outbox", "ارسال فاکتورهای پرداخت‌شده", "out", "هر دقیقه", timedelta(minutes=1), _outbox),
-    Job("customers", "ارسال حساب مشتریان به داده‌فا", "out", "هر دقیقه", timedelta(minutes=1), _customers),
+    Job("customers", "ارسال حساب مشتریان به داده‌فا", "out", "هر دقیقه", timedelta(minutes=1), _customers, connector="dadehfa"),
 )}
 
 
 def _work(run: SyncRun, log=None) -> SyncRun:
     job = JOBS[run.job]
-
-    def note(text: str) -> None:
-        logger.info("%s: %s", run.job, text)
-        if log:
-            log(text)
+    collector = _RunLog(run.pk, run.job, forward=log)
+    handler = _ThreadLogHandler(threading.get_ident(), collector)
+    captured_loggers = [logging.getLogger(name) for name in ("apps.samian", "apps.erp", "apps.website")]
+    for lg in captured_loggers:
+        lg.addHandler(handler)
 
     began = time.monotonic()
     try:
-        run.changes = job.work(note)
+        run.changes = job.work(collector)
         run.ok = True
     except Exception as exc:
         logger.exception("sync %s failed", run.job)
-        run.ok, run.error = False, str(exc)[:4000]
+        tb = traceback.format_exc()
+        run.ok = False
+        run.error = str(exc)[:4000]
+        run.traceback = tb[:MAX_TRACEBACK_CHARS]
+    finally:
+        for lg in captured_loggers:
+            lg.removeHandler(handler)
+    run.log = collector.text()
     run.finished_at = timezone.now()
     logger.info("sync %s (%s) %s in %.1fs: %s", run.job, run.trigger, "ok" if run.ok else "failed",
                 time.monotonic() - began, "; ".join(run.changes) or run.error)

@@ -104,27 +104,27 @@ class Command(BaseCommand):
 
         # 4. Sync Products
         self.stdout.write("\n۴. فراخوانی دستور همگام‌سازی محصولات...")
-        call_command("sync_samian_products", max_records=max_records)
+        call_command("sync_samian_products", max_records=max_records, stdout=self.stdout, stderr=self.stderr)
 
         # 5. Sync Colors
         self.stdout.write("\n۵. فراخوانی دستور همگام‌سازی رنگ‌ها و گالری...")
-        call_command("sync_samian_product_colors", max_records=max_records)
+        call_command("sync_samian_product_colors", max_records=max_records, stdout=self.stdout, stderr=self.stderr)
 
         # 5b. Size charts (onlinestoresizehelp)
         self.stdout.write("\n۵ب. جدول سایز کالاها...")
-        call_command("sync_samian_size_help")
+        call_command("sync_samian_size_help", stdout=self.stdout, stderr=self.stderr)
 
         # 6. Color table and sizes
         self.stdout.write("\n۶. جدول رنگ‌ها و سایزها...")
-        call_command("sync_samian_colors_sizes")
+        call_command("sync_samian_colors_sizes", stdout=self.stdout, stderr=self.stderr)
 
         # 7. Site categories and products from Samian departments and products
         self.stdout.write("\n۷. دسته‌ها و محصولات سایت از سامیان...")
-        call_command("sync_site_catalog")
+        call_command("sync_site_catalog", stdout=self.stdout, stderr=self.stderr)
 
         # 8. Slugs: keep every product and category address valid and findable
         self.stdout.write("\n۸. اصلاح اسلاگ‌ها...")
-        call_command("fix_slugs")
+        call_command("fix_slugs", stdout=self.stdout, stderr=self.stderr)
 
         total_duration = time.time() - t0
         self.stdout.write(self.style.NOTICE("\n=================================================="))

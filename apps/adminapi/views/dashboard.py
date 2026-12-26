@@ -25,7 +25,6 @@ from django.utils import timezone
 from apps.site_settings import value as site_value
 from apps.erp import jobs
 from apps.erp.models import SyncRun
-from apps.samian.models import SamianSyncLog
 from apps.storefront import catalog
 from apps.storefront.envelope import _g2j, jalali
 from apps.website.models import (
@@ -292,16 +291,6 @@ class TopSellingGroupsView(AdminView):
 # -----------------------------------------------------------------------------
 # Sync status: the jobs in apps/erp/jobs.py, their last automatic run, and running one by hand
 # -----------------------------------------------------------------------------
-SYNC_STEPS = {  # Samian's own steps, shown too while the site runs on Samian: action -> (description, how often)
-    SamianSyncLog.Action.SYNC_ALL: ("کالاها، قیمت و موجودی از سامیان", "00:15:00"),
-    SamianSyncLog.Action.SYNC_SALES: ("فروش مانگ در همه‌ی شعب", "01:00:00"),
-    SamianSyncLog.Action.SYNC_CUSTOMERS: ("مشتریان سایت در سامیان", "1.00:00:00"),
-    SamianSyncLog.Action.SYNC_REFERENCE: ("برندها و انبارها", "1.00:00:00"),
-    SamianSyncLog.Action.SYNC_PRODUCTS: ("کالاها", "1.00:00:00"),
-    SamianSyncLog.Action.SYNC_PRICES_INVENTORY: ("قیمت و موجودی", "00:15:00"),
-}
-
-
 def sync_run(run) -> dict | None:
     if run is None:
         return None
@@ -309,18 +298,20 @@ def sync_run(run) -> dict | None:
         "id": run.id, "job": run.job, "trigger": run.trigger, "running": run.ok is None, "ok": run.ok,
         "startedAt": run.started_at.isoformat(), "startedAtText": jalali(run.started_at),
         "finishedAt": run.finished_at.isoformat() if run.finished_at else None,
-        "seconds": jobs.seconds(run), "changes": run.changes, "error": run.error, "by": run.by,
+        "seconds": jobs.seconds(run), "changes": run.changes, "error": run.error,
+        "log": run.log, "traceback": run.traceback, "by": run.by,
     }
 
 
 PERCENT = {"ok": 100, "late": 70, "error": 0}  # the panel's old lights: 80 and up green, under 50 red
 
 
-def _job_status(job) -> dict:
+def _job_status(job, connector: str = "") -> dict:
     finished, latest = jobs.last_finished(job.key), jobs.last(job.key)
     state = jobs.state(job, finished)
+    title = "قیمت، بارکد و موجودی از سامیان" if job.key == "erp" and connector == "samian" else job.title
     return {
-        "operationKey": job.key, "operationName": job.title, "operationDescription": job.period,
+        "operationKey": job.key, "operationName": title, "operationDescription": job.period,
         "status": {"ok": "موفق", "late": "طبق برنامه اجرا نشده", "error": "خطا"}[state], "state": state,
         "percentage": PERCENT[state], "totalItems": 0,
         "lastTransaction": (finished.finished_at or finished.started_at).isoformat() if finished else "",
@@ -347,35 +338,21 @@ def _pending() -> dict:
     }
 
 
-def _samian_steps() -> list[dict]:
-    items = []
-    for action, (description, period) in SYNC_STEPS.items():
-        log = SamianSyncLog.objects.filter(action=action).order_by("-started_at").first()
-        if not log:
-            continue
-        done = log.status == SamianSyncLog.Status.SUCCESS
-        items.append({
-            "operationKey": action, "operationName": log.get_action_display(), "operationDescription": description,
-            "status": log.get_status_display(), "percentage": 100 if done else 0, "totalItems": log.records_read,
-            "lastTransaction": (log.finished_at or log.started_at).isoformat(), "periodStep": period, "operationDone": done,
-            "canRun": False, "late": False, "lastAuto": None, "lastRun": None,
-        })
-    return items
-
-
 class SyncStatusView(AdminView):
     def get(self, request):
         connector = site_value("general", "ERP_CONNECTOR")
-        incoming = [_job_status(j) for j in jobs.JOBS.values() if j.direction == "in"]
+        incoming = [
+            _job_status(j, connector) for j in jobs.JOBS.values()
+            if j.direction == "in" and (not j.connector or j.connector == connector)
+        ]
         outgoing = [
-            _job_status(j) for j in jobs.JOBS.values()
-            if j.direction == "out" and (j.key != "customers" or connector == "dadehfa")
+            _job_status(j, connector) for j in jobs.JOBS.values()
+            if j.direction == "out" and (not j.connector or j.connector == connector)
         ] + [_pending()]
-        if connector == "samian":
-            incoming += _samian_steps()
-        states_in = [i.get("state") or ("ok" if i["operationDone"] else "error") for i in incoming]
+        states_in = [i["state"] for i in incoming]
         states_out = [i["state"] for i in outgoing]
         return ok({"result": {
+            "connector": connector,
             "totalIncomingPercentage": PERCENT[jobs.worst(states_in)], "totalOutgoingPercentage": PERCENT[jobs.worst(states_out)],
             "incomingState": jobs.worst(states_in), "outgoingState": jobs.worst(states_out),
             "incomingOperationDone": jobs.worst(states_in) == "ok", "outgoingOperationDone": jobs.worst(states_out) == "ok",
@@ -388,8 +365,12 @@ class SyncRunView(AdminView):
 
     def post(self, request):
         key = str(request.data.get("job") or "")
-        if key not in jobs.JOBS:
+        job = jobs.JOBS.get(key)
+        if job is None:
             return fail("این همگام‌سازی وجود ندارد", 404)
+        connector = site_value("general", "ERP_CONNECTOR")
+        if job.connector and job.connector != connector:
+            return fail("این همگام‌سازی برای نرم‌افزار فروش فعلی فعال نیست", 400)
         return ok({"result": sync_run(jobs.start(key, by=request.user.username))})
 
     def get(self, request):
