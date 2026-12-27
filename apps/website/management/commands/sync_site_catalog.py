@@ -31,6 +31,7 @@ from apps.samian.models import SamianDepartment, SamianProduct
 from apps.storefront.catalog import clear_caches, listing_rows, norm
 from apps.website import slugs
 from apps.website.models import Category, Product, ProductSamianLink
+from apps.website.sequences import move_past_ids
 
 
 def _path(d: SamianDepartment) -> tuple[str, ...]:
@@ -45,6 +46,9 @@ class Command(BaseCommand):
         parser.add_argument("--dry-run", action="store_true", help="فقط گزارش، بدون تغییر")
 
     def handle(self, *args, **opts):
+        moved = move_past_ids([Category, Product, ProductSamianLink])
+        for line in moved:
+            self.stdout.write(f"اصلاح شمارنده id: {line}")
         with transaction.atomic():
             category_by_dept = self._categories()
             self._products(category_by_dept)
@@ -145,13 +149,16 @@ class Command(BaseCommand):
         hidden = []  # on the site now, moved to a category that is off
         codes = defaultdict(int)
         for code in Product.objects.values_list("barcode", flat=True):
-            codes[code] += 1
+            clean = (code or "").strip()
+            if clean:
+                codes[clean] += 1
         recategorized, retitled, updates, skipped = defaultdict(int), 0, [], []
         taken = set(Product.objects.values_list("slug_key", flat=True))
         new_products, new_links = [], []
         for sp in sps:
             cat = category_by_dept.get(dept_samian_id.get(sp.samian_department_id))
             pid = links.get(sp.samian_id)
+            subcode = (sp.subcode or "").strip()
             if pid and pid in products:
                 p = products[pid]
                 changed = False
@@ -189,15 +196,15 @@ class Command(BaseCommand):
 
                 if changed:
                     updates.append(p)
-            elif not sp.subcode.isdigit() or codes.get(sp.subcode):
+            elif not subcode.isdigit() or codes.get(subcode):
                 # Code missing ("نامعتبر") or shared with site products link_samian_products could
                 # not tell apart: linked by hand in the admin, never duplicated here.
                 skipped.append(sp)
             elif sp.name:
                 name = " ".join(sp.name.split())
                 p = Product(
-                    title=name, slug=slugs.make_slug(name, taken, fallback=sp.subcode), category=cat,
-                    brand_id=mong_brand, barcode=sp.subcode, is_active=sp.is_active, is_saleable=sp.is_saleable,
+                    title=name, slug=slugs.make_slug(name, taken, fallback=subcode), category=cat,
+                    brand_id=mong_brand, barcode=subcode, is_active=sp.is_active, is_saleable=sp.is_saleable,
                     created=sp.create_date or timezone.now(), last_modified=timezone.now(),
                     description=(sp.description or "").strip(),
                     product_season_title=(sp.season or "").strip(),
@@ -205,6 +212,7 @@ class Command(BaseCommand):
                 )
                 p.slug_key = slugs.slug_key(p.slug)
                 taken.add(p.slug_key)
+                codes[subcode] += 1
                 new_products.append((p, sp))
 
         Product.objects.bulk_update(

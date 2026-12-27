@@ -1352,6 +1352,22 @@ class SamianSyncTests(TestCase):
         self.run_sync()
         self.assertFalse(ErpCoupon.objects.exists())
 
+    @override_settings(STOREFRONT_BRAND_IDS=[])
+    def test_link_and_site_catalog_matches_existing_products_by_subcode_without_duplicating(self):
+        existing = Product.objects.create(id=500, title="مانتو قدیمی", slug="old-manto", barcode="1982")
+        SamianProduct.objects.create(samian_id=71, subcode="1982", name="مانتو جدید سامیان")
+        SamianProduct.objects.create(samian_id=72, subcode="2025", name="کالای کاملاً جدید")
+        # Run twice to verify idempotency with EXACT_CODE, MANUAL, and AUTO links
+        for _ in range(2):
+            call_command("link_samian_products", stdout=io.StringIO())
+            call_command("sync_site_catalog", stdout=io.StringIO())
+        self.assertEqual(Product.objects.filter(barcode="1982").count(), 1)
+        link = ProductSamianLink.objects.get(product=existing)
+        self.assertEqual((link.samian_product_id, link.method), (71, ProductSamianLink.Method.EXACT_CODE))
+        self.assertEqual(Product.objects.filter(barcode="2025").count(), 1)
+        new_link = ProductSamianLink.objects.get(samian_product_id=72)
+        self.assertEqual(new_link.method, ProductSamianLink.Method.AUTO)
+
 
 class WarmAcrossProcessesTests(TestCase):
     """The web workers, the sync and the Django admin share no memory: an invalidation goes through the database."""

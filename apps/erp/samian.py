@@ -26,6 +26,7 @@ from apps.samian.models import (
 from apps.website import images as site_images
 from apps.storefront.catalog import COLOR_DETAIL_ID, SIZE_DETAIL_ID, norm
 from apps.website.models import FeatureValue, ProductSamianLink, ProductVariant
+from apps.website.sequences import move_past_ids
 
 from . import specs, store
 from .connector import Connector, Log
@@ -90,6 +91,7 @@ class _SiteValues:
     """Samian's colors and sizes as the site's, found by name so favorites, photos and filters keep their ids."""
 
     def __init__(self):
+        move_past_ids([FeatureValue])
         self.ids = {(v.feature_id, norm(v.name)): v.id for v in FeatureValue.objects.filter(is_deleted=False).order_by("-id")}
 
     def id_of(self, feature_id: int, name: str, value: str, priority: int) -> int:

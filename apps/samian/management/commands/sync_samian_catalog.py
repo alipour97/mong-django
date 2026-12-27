@@ -118,6 +118,10 @@ class Command(BaseCommand):
         self.stdout.write("\n۶. جدول رنگ‌ها و سایزها...")
         call_command("sync_samian_colors_sizes", stdout=self.stdout, stderr=self.stderr)
 
+        # 6b. Link existing site products (e.g. from Dadehfa) to Samian products by subcode
+        self.stdout.write("\n۶ب. تطبیق و اتصال محصولات موجود سایت به سامیان با کد فرعی...")
+        call_command("link_samian_products", stdout=self.stdout, stderr=self.stderr)
+
         # 7. Site categories and products from Samian departments and products
         self.stdout.write("\n۷. دسته‌ها و محصولات سایت از سامیان...")
         call_command("sync_site_catalog", stdout=self.stdout, stderr=self.stderr)

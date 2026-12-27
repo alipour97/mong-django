@@ -26,19 +26,30 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         by_code = defaultdict(list)
         for pid, code in Product.objects.filter(is_deleted=False).exclude(barcode="").values_list("id", "barcode"):
-            by_code[code.strip()].append(pid)
+            clean = (code or "").strip()
+            if clean:
+                by_code[clean].append(pid)
 
-        manual = set(
-            ProductSamianLink.objects.filter(method=ProductSamianLink.Method.MANUAL).values_list("product_id", flat=True)
+        kept_links = list(
+            ProductSamianLink.objects.exclude(method=ProductSamianLink.Method.EXACT_CODE)
+            .values_list("product_id", "samian_product_id")
         )
+        kept_products = {pid for pid, _ in kept_links}
+        kept_samian = {sid for _, sid in kept_links}
         linked, ambiguous, unmatched = 0, [], []
 
         with transaction.atomic():
             ProductSamianLink.objects.filter(method=ProductSamianLink.Method.EXACT_CODE).delete()
             links = []
-            seen_product_ids: set[int] = set()
+            seen_product_ids: set[int] = set(kept_products)
             for sp in SamianProduct.objects.all().only("samian_id", "subcode", "name"):
-                candidates = [pid for pid in by_code.get((sp.subcode or "").strip(), []) if pid not in manual and pid not in seen_product_ids]
+                if sp.samian_id in kept_samian:
+                    continue
+                code = (sp.subcode or "").strip()
+                if not code:
+                    unmatched.append(sp)
+                    continue
+                candidates = [pid for pid in by_code.get(code, []) if pid not in seen_product_ids]
                 if len(candidates) == 1:
                     links.append(ProductSamianLink(
                         product_id=candidates[0], samian_product_id=sp.samian_id,
