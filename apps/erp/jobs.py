@@ -339,9 +339,31 @@ def run(key: str, *, trigger: str = SyncRun.Trigger.AUTO, log=None, by: str = ""
     return _work(SyncRun.objects.create(job=key, trigger=trigger, by=by), log)
 
 
+def is_running(run: SyncRun | None) -> bool:
+    return run is not None and run.ok is None and run.started_at >= timezone.now() - STUCK
+
+
 def running(key: str) -> SyncRun | None:
     return (SyncRun.objects.filter(job=key, ok__isnull=True, started_at__gte=timezone.now() - STUCK)
             .order_by("-id").first())
+
+
+def cancel(*, key: str | None = None, run_id: int | None = None, by: str = "") -> SyncRun | None:
+    """Marks a stuck/running SyncRun as stopped so the job can be started again."""
+    qs = SyncRun.objects.filter(ok__isnull=True)
+    if run_id is not None:
+        qs = qs.filter(pk=run_id)
+    elif key:
+        qs = qs.filter(job=key)
+    else:
+        return None
+    target = qs.order_by("-id").first()
+    msg = f"توسط مدیر ({by}) متوقف و آزاد شد (یا سرور حین اجرا ریستارت شده بود)." if by else "متوقف و آزاد شد."
+    qs.update(ok=False, finished_at=timezone.now(), error=msg)
+    if target is None:
+        return None
+    target.refresh_from_db()
+    return target
 
 
 def start(key: str, *, by: str = "", background: bool = True) -> SyncRun:

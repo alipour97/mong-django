@@ -112,19 +112,44 @@ def _take_off_sale(sold: set[int]) -> None:
         Product.objects.filter(id__in=ids).update(on_sale=False)
 
 
-def _variants(rows: list[VariantRow]) -> None:
-    held = {row[0]: row for row in ProductVariant.objects.values_list(*VariantRow._fields)}
+def _variants(rows: list[VariantRow], note=None) -> None:
+    held = {row[0]: row for row in ProductVariant.objects.values_list(*VariantRow._fields).iterator(chunk_size=5000)}
     added, changed = [], []
-    for row in rows:
+    added_count = changed_count = 0
+    total = len(rows)
+    for idx, row in enumerate(rows, 1):
         known = held.pop(row.id, None)
         if known is None:
             added.append(ProductVariant(**row._asdict()))
+            if len(added) >= BATCH:
+                ProductVariant.objects.bulk_create(added, batch_size=BATCH)
+                added_count += len(added)
+                added.clear()
         elif known != tuple(row):
             changed.append(ProductVariant(**row._asdict()))
-    ProductVariant.objects.bulk_create(added, batch_size=BATCH)
-    ProductVariant.objects.bulk_update(changed, VariantRow._fields[1:], batch_size=UPDATE_BATCH)
-    for ids in _chunks(list(held)):
-        ProductVariant.objects.filter(id__in=ids).delete()
+            if len(changed) >= UPDATE_BATCH:
+                ProductVariant.objects.bulk_update(changed, VariantRow._fields[1:], batch_size=UPDATE_BATCH)
+                changed_count += len(changed)
+                changed.clear()
+        if note and idx % 25000 == 0:
+            note(f"    تنوع‌ها: {idx} از {total} (جدید: {added_count + len(added)}، تغییرکرده: {changed_count + len(changed)})...")
+    if added:
+        ProductVariant.objects.bulk_create(added, batch_size=BATCH)
+        added_count += len(added)
+        added.clear()
+    if changed:
+        ProductVariant.objects.bulk_update(changed, VariantRow._fields[1:], batch_size=UPDATE_BATCH)
+        changed_count += len(changed)
+        changed.clear()
+    deleted_count = 0
+    if held:
+        stale_ids = list(held)
+        held.clear()
+        for ids in _chunks(stale_ids):
+            ProductVariant.objects.filter(id__in=ids).delete()
+            deleted_count += len(ids)
+    if note:
+        note(f"    تنوع‌ها کامل شد (جدید: {added_count}، تغییرکرده: {changed_count}، حذف: {deleted_count}).")
 
 
 def apply(read: Read, *, force: bool = False, log=None) -> dict:
@@ -144,7 +169,7 @@ def apply(read: Read, *, force: bool = False, log=None) -> dict:
         _merge(Product, read.products)
         _take_off_sale({row["id"] for row in read.products})
         note(f"  در حال به‌روزرسانی {len(read.variants)} تنوع...")
-        _variants(read.variants)
+        _variants(read.variants, note=note)
         note(f"  در حال ثبت {len(read.stock)} ردیف موجودی...")
         VariantStock.objects.all().delete()
         VariantStock.objects.bulk_create([VariantStock(**row._asdict()) for row in read.stock], batch_size=BATCH)

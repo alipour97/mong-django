@@ -295,7 +295,7 @@ def sync_run(run) -> dict | None:
     if run is None:
         return None
     return {
-        "id": run.id, "job": run.job, "trigger": run.trigger, "running": run.ok is None, "ok": run.ok,
+        "id": run.id, "job": run.job, "trigger": run.trigger, "running": jobs.is_running(run), "ok": run.ok,
         "startedAt": run.started_at.isoformat(), "startedAtText": jalali(run.started_at),
         "finishedAt": run.finished_at.isoformat() if run.finished_at else None,
         "seconds": jobs.seconds(run), "changes": run.changes, "error": run.error,
@@ -378,6 +378,14 @@ class SyncRunView(AdminView):
         if run is None:
             return fail("پیدا نشد", 404)
         return ok({"result": sync_run(run)})
+
+    def delete(self, request):
+        run_id = to_int(request.query_params.get("id"))
+        key = str(request.query_params.get("job") or "") or None
+        if not run_id and not key:
+            return fail("شناسه یا نام کار لازم است", 400)
+        stopped = jobs.cancel(key=key, run_id=run_id or None, by=request.user.username)
+        return ok({"result": sync_run(stopped)})
 
 
 # -----------------------------------------------------------------------------

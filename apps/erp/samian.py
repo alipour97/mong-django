@@ -146,20 +146,24 @@ class SamianConnector(Connector):
         variant_of = {}
         log("  در حال خواندن بارکدها و ساخت تنوع‌ها...")
         for bc in (SamianBarcode.objects.filter(samian_product_id__in=pid_by_pk, is_active=True)
-                   .only("samian_id", "barcode", "size", "color", "colorinfo_id", "samian_product_id")):
+                   .only("samian_id", "barcode", "size", "color", "colorinfo_id", "samian_product_id")
+                   .iterator(chunk_size=5000)):
             variant_id = site_ids.get(bc.barcode)
             if variant_id is None:
                 variant_id, next_id = next_id, next_id + 1
             read.variants.append(_variant(variant_id, bc, pid_by_pk[bc.samian_product_id], colors, sizes, values))
             variant_of[bc.pk] = variant_id
 
+        del links, sps, linked, prices, sold, pid_by_pk, colors, sizes, values, site_ids
+
         log(f"  {len(read.variants)} تنوع آماده شد؛ در حال تجمیع موجودی انبارها...")
         titles = dict(SamianWarehouse.objects.values_list("samian_id", "title"))
-        for r in (SamianInventory.objects.filter(samian_barcode_id__in=variant_of)
-                  .values("samian_barcode_id", "warehouse_id").annotate(total=Sum("qty"))):
-            if r["total"] and r["total"] > 0:
-                read.stock.append(store.StockRow(variant_of[r["samian_barcode_id"]], r["warehouse_id"],
+        for r in (SamianInventory.objects.values("samian_barcode_id", "warehouse_id").annotate(total=Sum("qty"))):
+            variant_id = variant_of.get(r["samian_barcode_id"])
+            if variant_id is not None and r["total"] and r["total"] > 0:
+                read.stock.append(store.StockRow(variant_id, r["warehouse_id"],
                                                  titles.get(r["warehouse_id"], ""), r["total"]))
+        del variant_of, titles
         log(f"  {len(read.stock)} ردیف موجودی مثبت آماده شد؛ در حال ثبت در دیتابیس سایت...")
         result = store.apply(read, force=force, log=log)
         log(f"erp: {result}")

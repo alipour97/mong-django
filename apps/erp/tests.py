@@ -1704,6 +1704,11 @@ class SyncPanelTests(TestCase):
         self.assertIn("مرحله ۱: برندها", fetched["log"])
         self.assertIn("RuntimeError: Samian 500 timeout", fetched["traceback"])
 
+        stuck = SyncRun.objects.create(job="erp", trigger="manual")
+        cancelled = self.client.delete(f"/api/admin/v1/Dashboard/SyncRun?id={stuck.id}").json()["data"]["result"]
+        self.assertFalse(cancelled["running"])
+        self.assertFalse(cancelled["ok"])
+
 
 class DashboardTests(TestCase):
     """The panel's numbers are the online shop's own orders, without test ones."""
