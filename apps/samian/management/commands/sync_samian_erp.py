@@ -45,6 +45,12 @@ class Command(BaseCommand):
             help="سینک کامل (بدون incremental)",
         )
         parser.add_argument(
+            "--with-barcodes",
+            action="store_true",
+            default=False,
+            help="در سینک ترکیبی، بارکدها هم دوباره خوانده شوند",
+        )
+        parser.add_argument(
             "--take-count",
             type=int,
             default=None,
@@ -106,10 +112,15 @@ class Command(BaseCommand):
                 self._report("موجودی", result, t0)
 
             else:
+                from apps.website.models import online_warehouse_ids
+
+                wh_ids = online_warehouse_ids() or None
                 self.stdout.write(self.style.NOTICE("سینک قیمت + موجودی از سامیان..."))
                 result = sync_prices_and_inventory(
                     client,
                     full=full,
+                    include_barcodes=True if (options["with_barcodes"] or full) else None,
+                    warehouse_ids=wh_ids,
                     price_take_count=take_count or 1000,
                     inventory_take_count=take_count or 5000,
                     max_records=max_records,
@@ -117,7 +128,7 @@ class Command(BaseCommand):
                 )
                 self.stdout.write(self.style.SUCCESS(
                     f"\nسینک قیمت و موجودی با موفقیت انجام شد:"
-                    f"\n  قیمت: {result['prices'].get('synced', 0)} محصول از {result['prices'].get('total', 0)}"
+                    f"\n  قیمت تغییرکرده: {result['prices'].get('synced', 0)} (بدون تغییر: {result['prices'].get('unchanged', 0)}) از {result['prices'].get('total', 0)}"
                     f"\n  موجودی: {result['inventory'].get('synced', 0)} ردیف از {result['inventory'].get('total', 0)}"
                     f"\n  مدت زمان: {time.time() - t0:.1f} ثانیه"
                 ))

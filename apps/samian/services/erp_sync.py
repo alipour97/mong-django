@@ -323,14 +323,14 @@ def sync_prices(
             total += len(by_product)
 
             to_update = []
+            page_matched = 0
             for product in SamianProduct.objects.filter(samian_id__in=by_product).only(
                 "pk", "samian_id", "buy_price", "sale_price", "price_synced_at"
             ):
+                page_matched += 1
                 new_buy, new_sale = by_product[product.samian_id]
                 if product.buy_price == new_buy and product.sale_price == new_sale:
                     unchanged += 1
-                    product.price_synced_at = now
-                    to_update.append(product)
                     continue
                 product.buy_price = new_buy
                 product.sale_price = new_sale
@@ -342,7 +342,7 @@ def sync_prices(
                     to_update, ["buy_price", "sale_price", "price_synced_at"], batch_size=batch_size
                 )
             synced += len(to_update)
-            unknown += len(by_product) - len(to_update)
+            unknown += len(by_product) - page_matched
 
             if stdout and requests_made % 10 == 0:
                 stdout.write(f"  قیمت: {requests_made} درخواست، {synced} محصول بروزرسانی شد...")
@@ -371,10 +371,34 @@ def sync_prices(
 # 2. Inventory sync — /v2/wm/stock
 # ---------------------------------------------------------------------------
 
+def _inventory_filters(mark, warehouse_ids: list[int] | None) -> str | None:
+    parts: list[Any] = []
+    if mark:
+        from django.utils import timezone as tz
+        local_mark = tz.localtime(mark) if tz.is_aware(mark) else mark
+        parts.append(["updatedate", ">=", local_mark.strftime("%Y-%m-%d %H:%M:%S")])
+    if warehouse_ids:
+        wh_expr: list[Any] = []
+        for wid in warehouse_ids:
+            if wh_expr:
+                wh_expr.append("or")
+            wh_expr.append(["warehouse_id", "=", int(wid)])
+        wh_group = wh_expr[0] if len(warehouse_ids) == 1 else wh_expr
+        if parts:
+            parts.append("and")
+        parts.append(wh_group)
+    if not parts:
+        return None
+    if len(parts) == 1 and isinstance(parts[0], list) and parts[0] and isinstance(parts[0][0], str):
+        return json.dumps([parts[0]], ensure_ascii=False, separators=(",", ":"))
+    return json.dumps(parts, ensure_ascii=False, separators=(",", ":"))
+
+
 def sync_inventory(
     client: SamianClient | None = None,
     *,
     full: bool = False,
+    warehouse_ids: list[int] | None = None,
     take_count: int = 5000,
     max_records: int | None = None,
     batch_size: int = DEFAULT_BATCH_SIZE,
@@ -388,15 +412,18 @@ def sync_inventory(
     log = _log_start(SamianSyncLog.Action.SYNC_INVENTORY)
     total = synced = 0
     try:
-        filters = None
         mark = None
         if not full:
             newest = SamianInventory.objects.aggregate(m=models.Max("source_updated_at"))["m"]
             if newest:
                 mark = newest - INVENTORY_SAFETY_MARGIN
-                filters = samian_filters(("updatedate", ">=", mark))
             else:
                 full = True
+        filters = _inventory_filters(mark, warehouse_ids)
+        if stdout:
+            mode = "کامل" if full else f"افزایشی از {timezone.localtime(mark):%Y-%m-%d %H:%M}"
+            wh_note = f"انبارهای آنلاین: {warehouse_ids}" if warehouse_ids else "همه‌ی انبارها"
+            stdout.write(f"  موجودی: حالت {mode} ({wh_note})...")
 
         warehouse_pks = _warehouse_pks()
         # Only barcodes of the website brands are stored, so other stock rows are skipped.
@@ -452,7 +479,7 @@ def sync_inventory(
             synced += 1
             if len(instances) >= batch_size:
                 flush()
-            if stdout and total % 50000 == 0:
+            if stdout and total % 20000 == 0:
                 stdout.write(f"  موجودی: {total} ردیف خوانده شد، {synced} ذخیره شد...")
         flush()
 
@@ -480,6 +507,8 @@ def sync_prices_and_inventory(
     client: SamianClient | None = None,
     *,
     full: bool = False,
+    include_barcodes: bool | None = None,
+    warehouse_ids: list[int] | None = None,
     price_take_count: int = 1000,
     inventory_take_count: int = 5000,
     max_records: int | None = None,
@@ -487,7 +516,8 @@ def sync_prices_and_inventory(
 ) -> dict[str, Any]:
     """
     Run price and inventory sync together in one pass.
-    This is the default mode requested by the user.
+    Barcodes are synced automatically on full runs or when SamianBarcode is empty;
+    pass include_barcodes=True/False to override.
     """
     client = client or get_samian_client()
     log = _log_start(SamianSyncLog.Action.SYNC_PRICES_INVENTORY)
@@ -499,16 +529,31 @@ def sync_prices_and_inventory(
             client, take_count=price_take_count, max_records=max_records, stdout=stdout,
         )
 
-        if stdout:
-            stdout.write("شروع سینک بارکدها (پیش‌نیاز موجودی)...")
-        barcode_result = sync_barcodes(
-            client, max_records=max_records, stdout=stdout,
+        run_barcodes = (
+            include_barcodes
+            if include_barcodes is not None
+            else (full or not SamianBarcode.objects.exists())
         )
+        if run_barcodes:
+            if stdout:
+                stdout.write("شروع سینک بارکدها (پیش‌نیاز موجودی)...")
+            barcode_result = sync_barcodes(
+                client, max_records=max_records, stdout=stdout,
+            )
+        else:
+            barcode_result = {"skipped": True, "total": 0, "synced": 0}
+            if stdout:
+                stdout.write("رد شدن از سینک بارکدها (از قبل موجود است؛ برای به‌روزرسانی کامل از --full یا --with-barcodes استفاده کنید).")
 
         if stdout:
             stdout.write("شروع سینک موجودی...")
         inv_result = sync_inventory(
-            client, full=full, take_count=inventory_take_count, max_records=max_records, stdout=stdout,
+            client,
+            full=full,
+            warehouse_ids=warehouse_ids,
+            take_count=inventory_take_count,
+            max_records=max_records,
+            stdout=stdout,
         )
 
         duration = round(time.time() - t0, 2)

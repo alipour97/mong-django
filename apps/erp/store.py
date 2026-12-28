@@ -127,8 +127,9 @@ def _variants(rows: list[VariantRow]) -> None:
         ProductVariant.objects.filter(id__in=ids).delete()
 
 
-def apply(read: Read, *, force: bool = False) -> dict:
+def apply(read: Read, *, force: bool = False, log=None) -> dict:
     """Swaps in a full read at once, so a page never sees half of one. An empty or shrunken read changes nothing."""
+    note = log or (lambda _msg: None)
     if not read.products:
         raise SourceError("nothing to sell in this read, kept what we have")
     held = Product.objects.filter(on_sale=True).count()
@@ -139,9 +140,12 @@ def apply(read: Read, *, force: bool = False) -> dict:
     with transaction.atomic():
         _merge(Brand, read.brands)
         _merge(Category, read.categories)
+        note(f"  در حال به‌روزرسانی {len(read.products)} محصول...")
         _merge(Product, read.products)
         _take_off_sale({row["id"] for row in read.products})
+        note(f"  در حال به‌روزرسانی {len(read.variants)} تنوع...")
         _variants(read.variants)
+        note(f"  در حال ثبت {len(read.stock)} ردیف موجودی...")
         VariantStock.objects.all().delete()
         VariantStock.objects.bulk_create([VariantStock(**row._asdict()) for row in read.stock], batch_size=BATCH)
         ErpCoupon.objects.all().delete()
@@ -151,6 +155,7 @@ def apply(read: Read, *, force: bool = False) -> dict:
         if get_connector().holds_stock:
             hold_open_orders()
         SyncState.objects.update_or_create(name=SYNC_NAME, defaults={"at": timezone.now()})
+    note("  تراکنش دیتابیس با موفقیت ذخیره شد.")
     stock_after = _stock_by_variant()
     selling = {row["id"]: row for row in read.products}
     return {"products": len(read.products), "variants": len(read.variants), "stock": len(read.stock),

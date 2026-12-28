@@ -124,9 +124,11 @@ class SamianConnector(Connector):
 
     def sync(self, *, force: bool = False, log: Log) -> dict:
         read = store.Read()
+        log("\nشروع به‌روزرسانی جدول‌های سایت از جداول سامیان...")
         links = dict(ProductSamianLink.objects.values_list("product_id", "samian_product_id"))
         sps = {sp.samian_id: sp for sp in SamianProduct.objects.filter(samian_id__in=links.values())}
         linked = {pid: sps[sid] for pid, sid in links.items() if sid in sps}
+        log(f"  {len(linked)} محصول متصل به سامیان یافت شد؛ در حال خواندن قیمت‌ها و فروش...")
         prices = _list_prices([sp.pk for sp in linked.values()])
         use_site_sold = site_value("general", "BEST_SELLER_SOURCE") == "site"
         sold = None if use_site_sold else sold_by_product()
@@ -142,6 +144,7 @@ class SamianConnector(Connector):
         site_ids = dict(ProductVariant.objects.exclude(barcode="").values_list("barcode", "id"))
         next_id = (ProductVariant.objects.aggregate(top=Max("id"))["top"] or 0) + 1
         variant_of = {}
+        log("  در حال خواندن بارکدها و ساخت تنوع‌ها...")
         for bc in (SamianBarcode.objects.filter(samian_product_id__in=pid_by_pk, is_active=True)
                    .only("samian_id", "barcode", "size", "color", "colorinfo_id", "samian_product_id")):
             variant_id = site_ids.get(bc.barcode)
@@ -150,12 +153,14 @@ class SamianConnector(Connector):
             read.variants.append(_variant(variant_id, bc, pid_by_pk[bc.samian_product_id], colors, sizes, values))
             variant_of[bc.pk] = variant_id
 
+        log(f"  {len(read.variants)} تنوع آماده شد؛ در حال تجمیع موجودی انبارها...")
         titles = dict(SamianWarehouse.objects.values_list("samian_id", "title"))
         for r in (SamianInventory.objects.filter(samian_barcode_id__in=variant_of)
                   .values("samian_barcode_id", "warehouse_id").annotate(total=Sum("qty"))):
             if r["total"] and r["total"] > 0:
                 read.stock.append(store.StockRow(variant_of[r["samian_barcode_id"]], r["warehouse_id"],
                                                  titles.get(r["warehouse_id"], ""), r["total"]))
-        result = store.apply(read, force=force)
+        log(f"  {len(read.stock)} ردیف موجودی مثبت آماده شد؛ در حال ثبت در دیتابیس سایت...")
+        result = store.apply(read, force=force, log=log)
         log(f"erp: {result}")
         return result
