@@ -19,9 +19,11 @@ def health_check(request):
 
 from apps.website.media import cdn_file, media_file
 from apps.website.views import image_variant
+from config.robots import robots_txt
 from django.urls import re_path
 
 urlpatterns = [
+    path("robots.txt", robots_txt, name="robots-txt"),
     # /admin is the Next.js admin panel (nginx); Django admin lives here
     path("django-admin/", admin.site.urls),
     path("api/health/", health_check, name="health-check"),
